@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out Dashboard v69
+-- Stand Out Dashboard v81
 --   * Tabbed-out Heavy Swing via PlayerController (token-verified
 --     heavySwing -> beginBasicAttack -> sendCombat -> meleeRemote)
 --   * Tabbed-out Item / Supply / World Event collection via zero-hold
@@ -17,7 +17,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v69"
+_G.StandOut_Version = "v81"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -38,10 +38,12 @@ local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 local Camera      = workspace.CurrentCamera
 local PlayerGui   = LocalPlayer:WaitForChild("PlayerGui")
+local appMod      = {}
 
 --=====================================================================
 -- Main Menu Auto-Play Recovery (if stranded on menu after server-hop)
 --=====================================================================
+;(function()
 local MAIN_GAME_PLACE_ID = 128828638194450
 local MENU_PLACE_ID      = 130066193263686
 
@@ -55,6 +57,7 @@ local function isStrandedOnMainMenu()
 	local playCell = choices and choices:FindFirstChild("PlayCell")
 	return (playCell and playCell:FindFirstChild("Play") ~= nil) == true
 end
+appMod.isStrandedOnMainMenu = isStrandedOnMainMenu
 
 local function clickGuiButtonSignal(btn)
 	if not btn then return false end
@@ -127,7 +130,7 @@ if isStrandedOnMainMenu() then
 		pill.TextColor3 = Color3.fromRGB(238, 241, 246)
 		pill.Font = Enum.Font.GothamBold
 		pill.TextSize = 12
-		pill.Text = "Stand Out v69: Auto-Play waiting..."
+		pill.Text = "Stand Out v81: Auto-Play waiting..."
 		pill.Parent = menuGui
 		local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 6); mc.Parent = pill
 
@@ -171,8 +174,12 @@ if isStrandedOnMainMenu() then
 		end
 		if menuGui then menuGui:Destroy() end
 	end
-	if game.PlaceId ~= MAIN_GAME_PLACE_ID then return end
+	if game.PlaceId ~= MAIN_GAME_PLACE_ID then
+		appMod.abortMenuExit = true
+	end
 end
+end)()
+if appMod.abortMenuExit then return end
 
 local TEXT_HZ                      = 8
 local COLLECT_MAX_TRIES            = 5
@@ -367,7 +374,9 @@ scrapBeaconFolder = Instance.new("Folder")
 scrapBeaconFolder.Name = "SIM_ScrapBeacons"
 scrapBeaconFolder.Parent = workspace
 
+;(function()
 local scrapPieces = {}
+appMod.scrapPieces = scrapPieces
 local lastScrapMapFolder = nil
 local nextScrapBeaconId = 0
 
@@ -771,6 +780,13 @@ task.spawn(function()
 	end
 end)
 
+appMod.findNearestDebrisPos       = findNearestDebrisPos
+appMod.updateScrapBeacons         = updateScrapBeacons
+appMod.rescanScrapPieces          = rescanScrapPieces
+appMod.ensureBargePlatform        = ensureBargePlatform
+appMod.scheduleBargePlatformDespawn = scheduleBargePlatformDespawn
+end)()
+
 --=====================================================================
 -- UI helpers
 --=====================================================================
@@ -1130,8 +1146,12 @@ end
 --=====================================================================
 -- Misc Systems (ESP)
 --=====================================================================
-local espEnabled = false
-local showEspDistance = false
+;(function()
+appMod.esp = {
+	enabled = false,
+	showDistance = false,
+	update = nil,
+}
 local espData = {}
 
 local function removeESPForPlayer(p)
@@ -1143,11 +1163,11 @@ local function removeESPForPlayer(p)
 end
 
 local function createESPForPlayer(p)
-	if not espEnabled or p == LocalPlayer then return end
+	if not appMod.esp.enabled or p == LocalPlayer then return end
 	local char = p.Character
 	if not char then return end
 	local head = char:FindFirstChild("Head") or char:WaitForChild("Head", 3)
-	if not head or not espEnabled or p.Character ~= char then return end
+	if not head or not appMod.esp.enabled or p.Character ~= char then return end
 
 	removeESPForPlayer(p)
 
@@ -1196,7 +1216,7 @@ local function createESPForPlayer(p)
 end
 
 local function updateESP()
-	if not espEnabled then
+	if not appMod.esp.enabled then
 		for p in pairs(espData) do removeESPForPlayer(p) end
 		return
 	end
@@ -1206,14 +1226,15 @@ local function updateESP()
 		end
 	end
 end
+appMod.esp.update = updateESP
 
 local function hookPlayerESP(p)
 	if p == LocalPlayer then return end
 	p.CharacterAdded:Connect(function()
 		removeESPForPlayer(p)
-		if espEnabled then
+		if appMod.esp.enabled then
 			task.wait(0.4)
-			if espEnabled then createESPForPlayer(p) end
+			if appMod.esp.enabled then createESPForPlayer(p) end
 		end
 	end)
 	p.CharacterRemoving:Connect(function()
@@ -1226,7 +1247,7 @@ for _, p in ipairs(Players:GetPlayers()) do
 end
 Players.PlayerAdded:Connect(function(p)
 	hookPlayerESP(p)
-	if espEnabled then task.spawn(createESPForPlayer, p) end
+	if appMod.esp.enabled then task.spawn(createESPForPlayer, p) end
 end)
 Players.PlayerRemoving:Connect(removeESPForPlayer)
 
@@ -1234,7 +1255,7 @@ task.spawn(function()
 	while true do
 		task.wait(0.5)
 		if not isInstanceAlive() then return end
-		if espEnabled then
+		if appMod.esp.enabled then
 			local lhrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 			for _, p in ipairs(Players:GetPlayers()) do
 				if p ~= LocalPlayer then
@@ -1253,7 +1274,7 @@ task.spawn(function()
 					end
 
 					if data and data.txtDist then
-						if showEspDistance and char and char:FindFirstChild("HumanoidRootPart") and lhrp then
+						if appMod.esp.showDistance and char and char:FindFirstChild("HumanoidRootPart") and lhrp then
 							local dist = math.floor((lhrp.Position - char.HumanoidRootPart.Position).Magnitude)
 							data.txtDist.Text = "[" .. dist .. " studs]"
 						else
@@ -1269,8 +1290,16 @@ end)
 --=====================================================================
 -- Fly
 --=====================================================================
+appMod.move = {
+	flySpeed = 50,
+	wsSpeed = 16,
+	wsEnabled = false,
+	toggleFly = nil,
+	toggleNoclip = nil,
+	toggleWalkspeed = nil,
+	setCharCollide = nil,
+}
 local flyEnabled = false
-local flySpeed = 50
 local flyBodyVel = nil
 
 local function cleanupFlyForce()
@@ -1339,7 +1368,7 @@ RunService.RenderStepped:Connect(function(dt)
 	hrp.AssemblyLinearVelocity = Vector3.zero
 	hrp.AssemblyAngularVelocity = Vector3.zero
 	if moveDir.Magnitude > 0 then
-		hrp.CFrame = hrp.CFrame + (moveDir.Unit * flySpeed * dt)
+		hrp.CFrame = hrp.CFrame + (moveDir.Unit * appMod.move.flySpeed * dt)
 	end
 end)
 
@@ -1407,11 +1436,8 @@ RunService.Stepped:Connect(function()
 end)
 
 -- Walkspeed
-local wsEnabled = false
-local wsSpeed = 16
-
 local function applyWalkspeed()
-	if not wsEnabled then return end
+	if not appMod.move.wsEnabled then return end
 	local char = LocalPlayer.Character
 	if not char then return end
 	if movePerfCache.wsChar ~= char or not movePerfCache.wsHum or not movePerfCache.wsHum.Parent then
@@ -1419,13 +1445,13 @@ local function applyWalkspeed()
 		movePerfCache.wsHum = char:FindFirstChildOfClass("Humanoid")
 	end
 	local hum = movePerfCache.wsHum
-	if hum and hum.WalkSpeed ~= wsSpeed then
-		hum.WalkSpeed = wsSpeed
+	if hum and hum.WalkSpeed ~= appMod.move.wsSpeed then
+		hum.WalkSpeed = appMod.move.wsSpeed
 	end
 end
 
 local function toggleWalkspeed(state)
-	wsEnabled = state
+	appMod.move.wsEnabled = state
 	if not state then
 		local char = LocalPlayer.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -1437,8 +1463,14 @@ end
 
 RunService.Stepped:Connect(function()
 	if not isInstanceAlive() then return end
-	if wsEnabled then applyWalkspeed() end
+	if appMod.move.wsEnabled then applyWalkspeed() end
 end)
+
+appMod.move.toggleFly = toggleFly
+appMod.move.toggleNoclip = toggleNoclip
+appMod.move.toggleWalkspeed = toggleWalkspeed
+appMod.move.setCharCollide = setCharCollide
+end)()
 
 --=====================================================================
 -- GUI Shell
@@ -1562,7 +1594,7 @@ do
 	stroke(verBadge, C_STROKE, 1, 0.45)
 
 	local verLabel = Instance.new("TextLabel")
-	verLabel.Text              = "v69"
+	verLabel.Text              = "v81"
 	verLabel.Font              = Enum.Font.Code
 	verLabel.TextSize          = 10
 	verLabel.TextColor3        = C_SUB
@@ -2457,7 +2489,6 @@ end
 --=====================================================================
 -- Auto Collect state
 --=====================================================================
-local appMod = {}
 
 ;(function()
 	local camNoclipOn = false
@@ -3046,11 +3077,11 @@ local function getItemsForCategory(catName)
 			end
 		end
 	elseif catName == "Scrap Barges" then
-		for obj in pairs(scrapPieces) do
+		for obj in pairs(appMod.scrapPieces) do
 			if obj and obj:IsDescendantOf(workspace) then
 				table.insert(items, obj)
 			else
-				scrapPieces[obj] = nil
+				appMod.scrapPieces[obj] = nil
 			end
 		end
 	elseif catName == "World Events" then
@@ -3412,7 +3443,7 @@ local function resetStuckCombatStates(pc, u69)
 			u10.CombatDisabled = false
 		end
 	end
-	if wasStuck and not wsEnabled then
+	if wasStuck and not (appMod.move and appMod.move.wsEnabled) then
 		local char = LocalPlayer.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		if hum then
@@ -3914,7 +3945,7 @@ end
 local function attemptBreakBarge(targetItem, shouldInterrupt)
 	local anchorPos = getItemPosition(targetItem)
 	if not anchorPos then return false, "no-pos" end
-	local liveDebrisPos = findNearestDebrisPos(anchorPos, 26)
+	local liveDebrisPos = appMod.findNearestDebrisPos(anchorPos, 26)
 	local bargePos = liveDebrisPos or anchorPos
 
 	local char = LocalPlayer.Character
@@ -3925,7 +3956,7 @@ local function attemptBreakBarge(targetItem, shouldInterrupt)
 
 	-- Prevent Noclip from dropping the character through the barge platform or geometry
 	autoCollectState.busyBarge = true
-	setCharCollide(char, false)
+	appMod.move.setCharCollide(char, false)
 
 	local function finishBargeAttempt()
 		autoCollectState.busyBarge = false
@@ -3937,7 +3968,7 @@ local function attemptBreakBarge(targetItem, shouldInterrupt)
 	end
 
 	local strikeCF = getBargeStandCFrame(bargePos, hrp.Position)
-	ensureBargePlatform(targetItem, strikeCF.Position)
+	appMod.ensureBargePlatform(targetItem, strikeCF.Position)
 
 	hrp.Anchored = true
 	hrp.CFrame = strikeCF
@@ -3956,8 +3987,8 @@ local function attemptBreakBarge(targetItem, shouldInterrupt)
 	while os.clock() - lastBargeSwingAt < 1.25 do
 		if not autoCollectState.running then finishBargeAttempt(); return false, "stopped" end
 		if shouldInterrupt and shouldInterrupt() then finishBargeAttempt(); return false, "preempt" end
-		if not findNearestDebrisPos(anchorPos, 26) then
-			scheduleBargePlatformDespawn(targetItem)
+		if not appMod.findNearestDebrisPos(anchorPos, 26) then
+			appMod.scheduleBargePlatformDespawn(targetItem)
 			finishBargeAttempt()
 			return true, "already-broken"
 		end
@@ -3972,15 +4003,15 @@ local function attemptBreakBarge(targetItem, shouldInterrupt)
 	if shouldInterrupt and shouldInterrupt() then finishBargeAttempt(); return false, "preempt" end
 
 	-- Re-lock onto live DebrisPiece center before firing heavy swing
-	local latestPos = findNearestDebrisPos(anchorPos, 26)
+	local latestPos = appMod.findNearestDebrisPos(anchorPos, 26)
 	if not latestPos then
-		scheduleBargePlatformDespawn(targetItem)
+		appMod.scheduleBargePlatformDespawn(targetItem)
 		finishBargeAttempt()
 		return true, "already-broken"
 	end
 	bargePos = latestPos
 	strikeCF = getBargeStandCFrame(bargePos, strikeCF.Position)
-	ensureBargePlatform(targetItem, strikeCF.Position)
+	appMod.ensureBargePlatform(targetItem, strikeCF.Position)
 	hrp.Anchored = true
 	hrp.CFrame = strikeCF
 	hrp.AssemblyLinearVelocity = Vector3.zero
@@ -3992,8 +4023,8 @@ local function attemptBreakBarge(targetItem, shouldInterrupt)
 	while os.clock() - waitStart < 1.5 do
 		if not autoCollectState.running then finishBargeAttempt(); return false, "stopped" end
 		if shouldInterrupt and shouldInterrupt() then finishBargeAttempt(); return false, "preempt" end
-		if not findNearestDebrisPos(anchorPos, 26) then
-			scheduleBargePlatformDespawn(targetItem)
+		if not appMod.findNearestDebrisPos(anchorPos, 26) then
+			appMod.scheduleBargePlatformDespawn(targetItem)
 			finishBargeAttempt()
 			return true, usedMethod
 		end
@@ -4006,8 +4037,8 @@ local function attemptBreakBarge(targetItem, shouldInterrupt)
 		task.wait(0.05)
 	end
 
-	if not findNearestDebrisPos(anchorPos, 26) then
-		scheduleBargePlatformDespawn(targetItem)
+	if not appMod.findNearestDebrisPos(anchorPos, 26) then
+		appMod.scheduleBargePlatformDespawn(targetItem)
 		finishBargeAttempt()
 		return true, usedMethod
 	end
@@ -4219,8 +4250,8 @@ task.spawn(function()
 				if broke then
 					autoCollectState.collected[targetItem] = true
 					autoCollectState.attempts[targetItem]  = nil
-					rescanScrapPieces()
-					updateScrapBeacons()
+					appMod.rescanScrapPieces()
+					appMod.updateScrapBeacons()
 					if appMod.onBargeBroken then
 						appMod.onBargeBroken(preBreakSnap, reason, isProbeBreak)
 					end
@@ -4448,11 +4479,12 @@ tabs = {
 		getContainer = function() local g = workspace:FindFirstChild("Game"); return g and g:FindFirstChild("Players") end, },
 	{ name = "Raids", isRaids = true, isCustom = true, },
 	{ name = "Auto Farm", isAutoFarm = true, isCustom = true, },
+	{ name = "Notifications", isNotifications = true, isCustom = true, },
 	{ name = "Miscellaneous", isMisc = true, isCustom = true, },
 	{ name = "Configs", isConfigs = true, isCustom = true, },
 }
 
-local function buildTabBtn(tab, index, parentFrame)
+appMod.buildTabBtn = function(tab, index, parentFrame)
 	local btn = Instance.new("TextButton")
 	btn.Text             = tab.name
 	btn.Font             = Enum.Font.Gotham
@@ -4497,7 +4529,7 @@ local function buildTabBtn(tab, index, parentFrame)
 	return btn
 end
 
-local function buildTabBody(tab, parentFrame)
+appMod.buildTabBody = function(tab, parentFrame)
 	local body = Instance.new("Frame")
 	body.Position              = UDim2.fromOffset(143, 38)
 	body.Size                  = UDim2.new(1, -143, 1, -82)
@@ -4675,7 +4707,7 @@ end
 
 local configControls = {}
 
-local function buildMiscBody(tab, parentFrame)
+appMod.buildMiscBody = function(tab, parentFrame)
 	local body = Instance.new("ScrollingFrame")
 	body.Position              = UDim2.fromOffset(143, 38)
 	body.Size                  = UDim2.new(1, -143, 1, -82)
@@ -4706,12 +4738,14 @@ local function buildMiscBody(tab, parentFrame)
 	lblVisuals.Parent = body
 
 	configControls.esp = buildToggle(body, "Player ESP", 34, false, function(state)
-		espEnabled = state
-		updateESP()
+		if appMod.esp then
+			appMod.esp.enabled = state
+			if appMod.esp.update then appMod.esp.update() end
+		end
 	end, true)
 
 	configControls.espDistance = buildToggle(body, "ESP Distance", 70, false, function(state)
-		showEspDistance = state
+		if appMod.esp then appMod.esp.showDistance = state end
 	end, true)
 
 	configControls.camNoclip = buildToggle(body, "Camera Noclip (Through Walls)", 106, false, function(state)
@@ -4734,23 +4768,362 @@ local function buildMiscBody(tab, parentFrame)
 	lblMove.Parent = body
 
 	configControls.fly = buildToggle(body, "Fly (WASD + Space/Shift)", 208, false, function(state)
-		toggleFly(state)
+		if appMod.move and appMod.move.toggleFly then appMod.move.toggleFly(state) end
 	end, true)
 
 	configControls.flySpeed = buildSlider(body, "Fly Speed", 10, 500, 50, 246, true, function(val)
-		flySpeed = val
+		if appMod.move then appMod.move.flySpeed = val end
 	end)
 
 	configControls.noclip = buildToggle(body, "Noclip", 304, false, function(state)
-		toggleNoclip(state)
+		if appMod.move and appMod.move.toggleNoclip then appMod.move.toggleNoclip(state) end
 	end, true)
 
 	configControls.walkspeed = buildToggle(body, "Walkspeed", 340, false, function(state)
-		toggleWalkspeed(state)
+		if appMod.move and appMod.move.toggleWalkspeed then appMod.move.toggleWalkspeed(state) end
 	end, true)
 
 	configControls.wsSpeed = buildSlider(body, "Walkspeed Value", 16, 300, 16, 378, true, function(val)
-		wsSpeed = val
+		if appMod.move then appMod.move.wsSpeed = val end
+	end)
+
+	tab.body = body
+	tab.state = { shownCount = 0 }
+end
+
+--=====================================================================
+-- Notifications Tab (Discord Webhooks for item spawns)
+--=====================================================================
+appMod.buildNotificationsBody = function(tab, parentFrame)
+	local body = Instance.new("ScrollingFrame")
+	body.Position              = UDim2.fromOffset(143, 38)
+	body.Size                  = UDim2.new(1, -143, 1, -82)
+	body.BackgroundTransparency= 1
+	body.BorderSizePixel       = 0
+	body.ScrollBarThickness    = 3
+	body.ScrollBarImageColor3  = C_STROKE
+	body.AutomaticCanvasSize   = Enum.AutomaticSize.Y
+	body.CanvasSize            = UDim2.new()
+	body.Visible               = false
+	body.Parent                = parentFrame
+
+	-- ── Section: Discord Webhook ──
+	local function sectionLabel(text, yOff)
+		local lbl = Instance.new("TextLabel")
+		lbl.Text = text
+		lbl.Font = Enum.Font.GothamBold
+		lbl.TextSize = 11
+		lbl.TextColor3 = C_ACCENT_SOFT
+		lbl.BackgroundTransparency = 1
+		lbl.Position = UDim2.fromOffset(PAGE_PAD_X, yOff)
+		lbl.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 18)
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = body
+		return lbl
+	end
+	local function subLabel(text, yOff)
+		local lbl = Instance.new("TextLabel")
+		lbl.Text = text
+		lbl.Font = Enum.Font.Gotham
+		lbl.TextSize = 10
+		lbl.TextColor3 = C_SUB
+		lbl.BackgroundTransparency = 1
+		lbl.Position = UDim2.fromOffset(PAGE_PAD_X, yOff)
+		lbl.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 14)
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = body
+		return lbl
+	end
+
+	sectionLabel("Discord Webhook", 10)
+	subLabel("Discord Webhook URL", 32)
+
+	-- URL TextBox
+	local webhookBox = Instance.new("TextBox")
+	webhookBox.PlaceholderText = "Paste https://discord.com/api/webhooks/... here"
+	webhookBox.Text = (_G.StandOut_WebhookURL or "")
+	webhookBox.Font = Enum.Font.Code
+	webhookBox.TextSize = 9
+	webhookBox.TextColor3 = C_TEXT
+	webhookBox.PlaceholderColor3 = C_SUB
+	webhookBox.BackgroundColor3 = C_PANEL
+	webhookBox.TextXAlignment = Enum.TextXAlignment.Left
+	webhookBox.ClearTextOnFocus = false
+	webhookBox.Position = UDim2.fromOffset(PAGE_PAD_X, 49)
+	webhookBox.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 26)
+	webhookBox.Parent = body
+	corner(webhookBox, 5)
+	stroke(webhookBox, C_STROKE, 1, 0.45)
+	do
+		local pad = Instance.new("UIPadding")
+		pad.PaddingLeft  = UDim.new(0, 6)
+		pad.PaddingRight = UDim.new(0, 6)
+		pad.Parent = webhookBox
+	end
+
+	-- Status + Test row (inside actionRow so zero overlap)
+	local actionRow = Instance.new("Frame")
+	actionRow.BackgroundTransparency = 1
+	actionRow.Position = UDim2.fromOffset(PAGE_PAD_X, 82)
+	actionRow.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 24)
+	actionRow.Parent = body
+
+	local statusLbl = Instance.new("TextLabel")
+	statusLbl.Text = ""
+	statusLbl.Font = Enum.Font.Gotham
+	statusLbl.TextSize = 10
+	statusLbl.TextColor3 = C_OK
+	statusLbl.BackgroundTransparency = 1
+	statusLbl.Position = UDim2.fromOffset(0, 0)
+	statusLbl.Size = UDim2.new(1, -94, 1, 0)
+	statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+	statusLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	statusLbl.Parent = actionRow
+
+	local testBtn = Instance.new("TextButton")
+	testBtn.Text = "Send Test"
+	testBtn.Font = Enum.Font.GothamBold
+	testBtn.TextSize = 10
+	testBtn.TextColor3 = C_TEXT
+	testBtn.BackgroundColor3 = C_PANEL
+	testBtn.BorderSizePixel = 0
+	testBtn.Position = UDim2.new(1, -86, 0, 0)
+	testBtn.Size = UDim2.fromOffset(86, 24)
+	testBtn.Parent = actionRow
+	corner(testBtn, 5)
+	stroke(testBtn, C_OK, 1, 0.35)
+
+	-- ── Section: Watched Items ──
+	sectionLabel("Watched Items", 118)
+	subLabel("Notify when any of these spawn in the world", 138)
+
+	-- Live-editable list of watched items (newline-separated)
+	local watchedBox = Instance.new("TextBox")
+	watchedBox.PlaceholderText = "cloak\nArrow\nStone Mask"
+	watchedBox.Text = (_G.StandOut_WatchItems and table.concat(_G.StandOut_WatchItems, "\n") or "cloak")
+	watchedBox.Font = Enum.Font.Code
+	watchedBox.TextSize = 10
+	watchedBox.TextColor3 = C_TEXT
+	watchedBox.PlaceholderColor3 = C_SUB
+	watchedBox.BackgroundColor3 = C_PANEL
+	watchedBox.TextXAlignment = Enum.TextXAlignment.Left
+	watchedBox.TextYAlignment = Enum.TextYAlignment.Top
+	watchedBox.MultiLine = true
+	watchedBox.ClearTextOnFocus = false
+	watchedBox.Position = UDim2.fromOffset(PAGE_PAD_X, 156)
+	watchedBox.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 80)
+	watchedBox.Parent = body
+	corner(watchedBox, 5)
+	stroke(watchedBox, C_STROKE, 1, 0.45)
+	do
+		local pad = Instance.new("UIPadding")
+		pad.PaddingLeft   = UDim.new(0, 6)
+		pad.PaddingRight  = UDim.new(0, 6)
+		pad.PaddingTop    = UDim.new(0, 4)
+		pad.PaddingBottom = UDim.new(0, 4)
+		pad.Parent = watchedBox
+	end
+
+	local watchedHint = Instance.new("TextLabel")
+	watchedHint.Text = "One item name per line (case-insensitive)"
+	watchedHint.Font = Enum.Font.Gotham
+	watchedHint.TextSize = 9
+	watchedHint.TextColor3 = C_SUB
+	watchedHint.BackgroundTransparency = 1
+	watchedHint.Position = UDim2.fromOffset(PAGE_PAD_X, 240)
+	watchedHint.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 14)
+	watchedHint.TextXAlignment = Enum.TextXAlignment.Left
+	watchedHint.Parent = body
+
+	-- ── Section: Settings ──
+	sectionLabel("Settings", 266)
+
+	-- Notifications enabled toggle
+	local notifToggle = buildToggle(body, "Item Spawn Notifications", 288, (_G.StandOut_WebhookEnabled == true), function(state)
+		_G.StandOut_WebhookEnabled = state
+		pcall(function()
+			if typeof(isfolder) == "function" and typeof(makefolder) == "function" and typeof(writefile) == "function" then
+				if not isfolder("StandOutHold") then makefolder("StandOutHold") end
+				writefile("StandOutHold/_webhook_enabled.txt", state and "1" or "0")
+			end
+		end)
+	end, false)
+	configControls.webhookEnabled = notifToggle
+
+	-- Cooldown slider (seconds between repeat pings for same item)
+	local cdSlider = buildSlider(body, "Cooldown (sec)", 1, 300, (_G.StandOut_WebhookCooldown or 20), 326, true, function(val)
+		_G.StandOut_WebhookCooldown = val
+		pcall(function()
+			if typeof(writefile) == "function" then
+				if not isfolder("StandOutHold") then makefolder("StandOutHold") end
+				writefile("StandOutHold/_webhook_cooldown.txt", tostring(val))
+			end
+		end)
+	end)
+
+	-- ── Detection log (last 6 detections) ──
+	sectionLabel("Detection Log", 392)
+
+	local logFrame = Instance.new("Frame")
+	logFrame.BackgroundColor3 = C_PANEL
+	logFrame.BorderSizePixel = 0
+	logFrame.Position = UDim2.fromOffset(PAGE_PAD_X, 412)
+	logFrame.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 108)
+	logFrame.Parent = body
+	corner(logFrame, 6)
+	stroke(logFrame, C_STROKE, 1, 0.45)
+
+	local LOG_LINES = 6
+	local logLabels = {}
+	for i = 1, LOG_LINES do
+		local ll = Instance.new("TextLabel")
+		ll.Text = ""
+		ll.Font = Enum.Font.Code
+		ll.TextSize = 9
+		ll.TextColor3 = C_SUB
+		ll.BackgroundTransparency = 1
+		ll.Position = UDim2.fromOffset(6, (i - 1) * 17 + 4)
+		ll.Size = UDim2.new(1, -12, 0, 16)
+		ll.TextXAlignment = Enum.TextXAlignment.Left
+		ll.TextTruncate = Enum.TextTruncate.AtEnd
+		ll.Parent = logFrame
+		logLabels[i] = ll
+	end
+
+	-- Expose log-push to global so the detection block can call it
+	_G.StandOut_WebhookLog = _G.StandOut_WebhookLog or {}
+	local function refreshLog()
+		local logs = _G.StandOut_WebhookLog
+		for i = 1, LOG_LINES do
+			local entry = logs[#logs - (LOG_LINES - i)]
+			logLabels[i].Text = entry or ""
+			logLabels[i].TextColor3 = entry and C_TEXT or C_SUB
+		end
+	end
+	refreshLog()
+	-- Poll the log every 2s while this tab is visible
+	task.spawn(function()
+		while isInstanceAlive() do
+			task.wait(2)
+			if body.Visible then refreshLog() end
+		end
+	end)
+
+	-- Bottom spacer
+	local bSpacer = Instance.new("Frame")
+	bSpacer.BackgroundTransparency = 1
+	bSpacer.Position = UDim2.fromOffset(0, 530)
+	bSpacer.Size = UDim2.new(1, 0, 0, 14)
+	bSpacer.Parent = body
+
+	-- ── Helper functions ──
+	local function saveWebhookUrl(url)
+		_G.StandOut_WebhookURL = url
+		pcall(function()
+			if typeof(isfolder) == "function" and typeof(makefolder) == "function" and typeof(writefile) == "function" then
+				if not isfolder("StandOutHold") then makefolder("StandOutHold") end
+				writefile("StandOutHold/_webhook_url.txt", url)
+			end
+		end)
+	end
+
+	local function setStatus(msg, isOk)
+		statusLbl.Text = msg
+		statusLbl.TextColor3 = isOk and C_OK or Color3.fromRGB(220, 80, 80)
+	end
+
+	local function parseWatchList(raw)
+		local items = {}
+		for line in (raw .. "\n"):gmatch("([^\n]*)\n") do
+			local t = line:gsub("^%s+", ""):gsub("%s+$", "")
+			if t ~= "" then table.insert(items, t) end
+		end
+		return items
+	end
+
+	local function saveWatchList(raw)
+		local items = parseWatchList(raw)
+		_G.StandOut_WatchItems = items
+		pcall(function()
+			if typeof(isfolder) == "function" and typeof(makefolder) == "function" and typeof(writefile) == "function" then
+				if not isfolder("StandOutHold") then makefolder("StandOutHold") end
+				writefile("StandOutHold/_webhook_items.txt", raw)
+			end
+		end)
+	end
+
+	-- ── Wire events ──
+	webhookBox.FocusLost:Connect(function()
+		local url = webhookBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
+		if url == "" or url:find("discord.com/api/webhooks/", 1, true) then
+			saveWebhookUrl(url)
+			setStatus(url == "" and "" or "✓ URL saved", true)
+		else
+			setStatus("⚠ Doesn't look like a Discord webhook URL", false)
+		end
+	end)
+
+	watchedBox.FocusLost:Connect(function()
+		saveWatchList(watchedBox.Text)
+		setStatus("✓ Watch list saved", true)
+		task.delay(2, function() if statusLbl.Text == "✓ Watch list saved" then statusLbl.Text = "" end end)
+	end)
+
+	testBtn.MouseButton1Click:Connect(function()
+		local url = (_G.StandOut_WebhookURL or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		if url == "" then setStatus("⚠ Paste a URL first", false) return end
+		setStatus("Sending...", true)
+		task.spawn(function()
+			local ok, payload = pcall(function()
+				return HttpService:JSONEncode({
+					username = "Stand Out Notifier",
+					embeds = {{
+						title  = "✅  Webhook Test",
+						color  = 0x00E5FF,
+						fields = {
+							{ name = "Detected by", value = "`" .. LocalPlayer.Name .. "`", inline = true },
+							{ name = "Watch list",  value = "`" .. table.concat(_G.StandOut_WatchItems or {"cloak"}, ", ") .. "`", inline = false },
+						},
+						footer = { text = "Stand Out  •  placeId " .. tostring(game.PlaceId) },
+					}},
+				})
+			end)
+			if not ok then setStatus("⚠ JSON error", false) return end
+			local reqFn = (typeof(request) == "function" and request)
+				or (type(http) == "table" and http.request)
+				or (type(syn) == "table" and syn.request)
+				or nil
+			if not reqFn then setStatus("⚠ No HTTP function found in this executor", false) return end
+			local ok2, _ = pcall(reqFn, {
+				Url = url, Method = "POST",
+				Headers = { ["Content-Type"] = "application/json" },
+				Body = payload,
+			})
+			setStatus(ok2 and "✓ Test sent!" or "✗ Request failed", ok2)
+		end)
+	end)
+
+	-- ── Load persisted values ──
+	pcall(function()
+		if typeof(isfile) ~= "function" or typeof(readfile) ~= "function" then return end
+		if isfile("StandOutHold/_webhook_url.txt") then
+			local s = tostring(readfile("StandOutHold/_webhook_url.txt")):gsub("^%s+", ""):gsub("%s+$", "")
+			if s ~= "" then _G.StandOut_WebhookURL = s; webhookBox.Text = s end
+		end
+		if isfile("StandOutHold/_webhook_enabled.txt") then
+			local en = tostring(readfile("StandOutHold/_webhook_enabled.txt")):gsub("%s+", "") == "1"
+			_G.StandOut_WebhookEnabled = en
+			notifToggle.setState(en)
+		end
+		if isfile("StandOutHold/_webhook_cooldown.txt") then
+			local v = tonumber(readfile("StandOutHold/_webhook_cooldown.txt"))
+			if v then _G.StandOut_WebhookCooldown = v; cdSlider.setValue(v) end
+		end
+		if isfile("StandOutHold/_webhook_items.txt") then
+			local raw = tostring(readfile("StandOutHold/_webhook_items.txt"))
+			_G.StandOut_WatchItems = parseWatchList(raw)
+			watchedBox.Text = raw
+		end
 	end)
 
 	tab.body = body
@@ -4760,6 +5133,7 @@ end
 --=====================================================================
 -- Background / Multi-Instance Optimization (Eco Mode + 3D Render Toggle)
 --=====================================================================
+;(function()
 local LightingService = game:GetService("Lighting")
 
 local ecoState = {
@@ -5058,6 +5432,8 @@ local function toggleNo3DRender(state)
 
 end
 
+appMod.ecoState = ecoState
+appMod.applyEcoRuntimeSettings = applyEcoRuntimeSettings
 appMod.toggleEcoMode = toggleEcoMode
 appMod.toggleNo3DRender = toggleNo3DRender
 appMod.setAutoPlayMenu = function(state)
@@ -5086,6 +5462,7 @@ appMod.resetFpsCap = function()
 	end
 
 end
+end)()
 
 -- Auto Cloak (Vampire Protection) & Hide While Waiting
 ;(function()
@@ -5292,23 +5669,23 @@ end)()
 
 LocalPlayer.CharacterAdded:Connect(function()
 	if not isInstanceAlive() then return end
-	if ecoState.no3d or ecoState.enabled then
+	if appMod.ecoState and (appMod.ecoState.no3d or appMod.ecoState.enabled) then
 		task.delay(0.25, function()
 			if not isInstanceAlive() then return end
-			if ecoState.no3d then
+			if appMod.ecoState and appMod.ecoState.no3d then
 				pcall(function() RunService:Set3dRenderingEnabled(false) end)
 			end
-			applyEcoRuntimeSettings()
+			if appMod.applyEcoRuntimeSettings then appMod.applyEcoRuntimeSettings() end
 		end)
 	end
 end)
 
 _G.StandOut_RestoreEco = function()
-	if ecoState.no3d then
-		toggleNo3DRender(false)
+	if appMod.ecoState and appMod.ecoState.no3d and appMod.toggleNo3DRender then
+		appMod.toggleNo3DRender(false)
 	end
-	if ecoState.enabled then
-		toggleEcoMode(false)
+	if appMod.ecoState and appMod.ecoState.enabled and appMod.toggleEcoMode then
+		appMod.toggleEcoMode(false)
 	end
 	if _G.StandOut_CleanupHide then
 		pcall(_G.StandOut_CleanupHide)
@@ -5318,7 +5695,7 @@ _G.StandOut_RestoreEco = function()
 	end
 end
 
-local function buildAutoCollectBody(tab, parentFrame)
+appMod.buildAutoCollectBody = function(tab, parentFrame)
 	local outerBody = Instance.new("Frame")
 	outerBody.Position              = UDim2.fromOffset(0, 0)
 	outerBody.Size                  = UDim2.new(1, 0, 1, 0)
@@ -5468,7 +5845,7 @@ local function buildAutoCollectBody(tab, parentFrame)
 			priorityCache.lastUpdate          = 0
 			priorityCache.prio                = math.huge
 
-			rescanScrapPieces()
+			appMod.rescanScrapPieces()
 			getPlayerController()
 
 			startBtn.Text = "Stop Auto Collect"
@@ -5854,7 +6231,7 @@ local function setBossFarmStatus(txt, color)
 end
 
 local function isGameNight()
-	local ct = LightingService.ClockTime
+	local ct = game:GetService("Lighting").ClockTime
 	return ct >= 18 or ct < 6
 end
 
@@ -6164,7 +6541,7 @@ appMod.refreshBossMonitorUI = function()
 	if not tab or not tab.body then return end
 
 	local night = isGameNight()
-	local clkStr = formatClockTime(LightingService.ClockTime)
+	local clkStr = formatClockTime(game:GetService("Lighting").ClockTime)
 	if night then
 		tab.timeLbl.Text = string.format("Time: %s | NIGHT (DIO spawns at night)", clkStr)
 		tab.timeLbl.TextColor3 = C_OK
@@ -8437,7 +8814,7 @@ end)()
 		autoHeavy       = true,
 		m1BeforeMove    = 2,
 		latchMode       = "Below (Face Up)",
-		latchDistance   = 4.4,
+		latchDistance   = 4.0,
 		selectedSkills  = {
 			["Skill 1"] = true, ["Skill 2"] = true, ["Skill 3"] = true,
 			["Skill 4"] = true, ["Skill 5"] = true, ["Skill 6"] = true,
@@ -8509,7 +8886,7 @@ end)()
 	end
 
 	local function isInMainHub()
-		if isStrandedOnMainMenu() then return false end
+		if appMod.isStrandedOnMainMenu and appMod.isStrandedOnMainMenu() then return false end
 		if LocalPlayer:GetAttribute("TrainRaidActive") == true then return false end
 		if LocalPlayer:GetAttribute("TrainRaidKind") ~= nil then return false end
 		return getDonatelloRoot() ~= nil
@@ -9063,7 +9440,130 @@ end)()
 
 	local flingBackoff = {}
 	local flingAttempts = {}
+	local autofarmBurstUntil = {}
 	local cachedBloodGrabAnimId = nil
+	local safetyFloorFolder = nil
+	local safetyFloorDropUntil = 0
+	local lastSafeStageCF = nil
+	local safePerchPart = nil
+
+	local function destroySafePerch()
+		if safePerchPart then
+			pcall(function() safePerchPart:Destroy() end)
+			safePerchPart = nil
+		end
+		local existing = workspace:FindFirstChild("StandOut_RaidPerch")
+		if existing then pcall(function() existing:Destroy() end) end
+	end
+
+	-- Physical unanchored sky perch: keeps hrp unanchored so client-server physics replicate above NPC reach
+	local function parkOnSafePerch(char, hrp, basePos)
+		if not char or not hrp or not hrp.Parent then return false end
+		local p = basePos or hrp.Position
+		if p.Y < 6500 then
+			p = (lastSafeStageCF and lastSafeStageCF.Position) or Vector3.new(-5999, 6803.5, 70)
+		end
+		-- Check for indoor ceiling (e.g. Stage 3 Training Hall) so we stay inside the zone rather than clipping above roof
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		local excl = { char }
+		if safetyFloorFolder then table.insert(excl, safetyFloorFolder) end
+		if safePerchPart then table.insert(excl, safePerchPart) end
+		rp.FilterDescendantsInstances = excl
+		local upHit = workspace:Raycast(Vector3.new(p.X, p.Y + 2, p.Z), Vector3.new(0, 65, 0), rp)
+		local perchY = upHit and math.max(p.Y + 8, upHit.Position.Y - 6) or (p.Y + 46)
+		if not safePerchPart or not safePerchPart.Parent then
+			local existing = workspace:FindFirstChild("StandOut_RaidPerch")
+			if existing and existing:IsA("BasePart") then
+				safePerchPart = existing
+			else
+				local part = Instance.new("Part")
+				part.Name = "StandOut_RaidPerch"
+				part.Size = Vector3.new(28, 2, 28)
+				part.Anchored = true
+				part.CanCollide = true
+				part.CanQuery = true
+				part.CanTouch = false
+				part.Transparency = 0.65
+				part.Color = Color3.fromRGB(70, 140, 220)
+				part.Parent = workspace
+				safePerchPart = part
+			end
+		end
+		safePerchPart.CFrame = CFrame.new(p.X, perchY, p.Z)
+		if appMod.combat then
+			appMod.combat.releaseLock(raidCombatState)
+			appMod.combat.setNoclip(raidCombatState, char, false)
+		end
+		hrp.Anchored = false
+		for _, d in ipairs(char:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.AssemblyLinearVelocity = Vector3.zero
+				d.AssemblyAngularVelocity = Vector3.zero
+			end
+		end
+		char:PivotTo(CFrame.new(p.X, perchY + 4.2, p.Z))
+		return true
+	end
+	appMod.parkRaidSafePerch = function()
+		local ch = LocalPlayer.Character
+		local hr = ch and ch:FindFirstChild("HumanoidRootPart")
+		if ch and hr then
+			return parkOnSafePerch(ch, hr, (lastSafeStageCF and lastSafeStageCF.Position) or hr.Position)
+		end
+		return false
+	end
+
+	do
+		local staleFloor = workspace:FindFirstChild("StandOut_RaidSafetyFloor")
+		if staleFloor then staleFloor:Destroy() end
+	end
+
+	local function destroyRaidSafetyFloor(onlyOwnFolder)
+		if safetyFloorFolder then
+			pcall(function() safetyFloorFolder:Destroy() end)
+			safetyFloorFolder = nil
+		end
+		if not onlyOwnFolder then
+			local existing = workspace:FindFirstChild("StandOut_RaidSafetyFloor")
+			if existing then existing:Destroy() end
+		end
+	end
+
+	local function ensureRaidSafetyFloor(playerY)
+		-- Only enable CanCollide when LocalPlayer actually descends below arena ledge level (Y < 6785),
+		-- so flung NPCs falling from above always pass straight through into the void!
+		local shouldCollide = (playerY ~= nil and playerY < 6785 and activeFlingCount == 0 and os.clock() >= safetyFloorDropUntil)
+		if safetyFloorFolder and safetyFloorFolder.Parent then
+			for _, p in ipairs(safetyFloorFolder:GetChildren()) do
+				if p:IsA("BasePart") and p.CanCollide ~= shouldCollide then
+					p.CanCollide = shouldCollide
+				end
+			end
+			return safetyFloorFolder
+		end
+		local folder = Instance.new("Folder")
+		folder.Name = "StandOut_RaidSafetyFloor"
+		-- 3x3 grid of 2048x8x2048 invisible anchored tiles at Y = 6755 (below ledges >= 6780, above ValleyFloor/void <= 6700)
+		local centerX, centerZ = -6000, 600
+		for ix = -1, 1 do
+			for iz = -1, 1 do
+				local tile = Instance.new("Part")
+				tile.Name = string.format("SafetyTile_%d_%d", ix, iz)
+				tile.Size = Vector3.new(2048, 8, 2048)
+				tile.Position = Vector3.new(centerX + ix * 2048, 6755, centerZ + iz * 2048)
+				tile.Anchored = true
+				tile.CanCollide = shouldCollide
+				tile.CanQuery = false
+				tile.CanTouch = false
+				tile.Transparency = 1
+				tile.Parent = folder
+			end
+		end
+		folder.Parent = workspace
+		safetyFloorFolder = folder
+		return folder
+	end
 
 	local function getBloodGrabAnimId()
 		if cachedBloodGrabAnimId ~= nil then
@@ -9133,7 +9633,7 @@ end)()
 				if isRaidNpc and appMod.combat.isModelAlive(m) then
 					local tHrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
 					local tHum = m:FindFirstChildOfClass("Humanoid")
-					if tHrp and tHum and tHum.Health > 0 and tHrp.Position.Y > 6000 then
+					if tHrp and tHum and tHum.Health > 0 and tHrp.Position.Y >= 6500 then
 						local isDowned = (m:GetAttribute("PassedOut") == true) or (tHum.Health <= 1.2)
 						local score = (isDowned and 100000 or 0) + (myPos - tHrp.Position).Magnitude
 						if score < bestScore then
@@ -9164,18 +9664,35 @@ end)()
 			return false
 		end
 		local tHum = targetModel:FindFirstChildOfClass("Humanoid")
-		local tPart = targetModel:FindFirstChild("HumanoidRootPart") or targetModel.PrimaryPart
+		local tPart = targetModel:FindFirstChild("Torso") or targetModel:FindFirstChild("UpperTorso") or targetModel:FindFirstChild("HumanoidRootPart") or targetModel.PrimaryPart
 		if not tHum or not tPart or tHum.Health <= 0 then
 			return false
 		end
 
-		local collideParts, origCol = {}, {}
+		local collideParts, origCol, colConns = {}, {}, {}
+		local active = true
 		for _, pn in ipairs(FLING_PART_NAMES) do
 			local p = char:FindFirstChild(pn)
 			if p and p:IsA("BasePart") then
 				table.insert(collideParts, p)
 				origCol[p] = p.CanCollide
+				p.CanCollide = true
+				table.insert(colConns, p:GetPropertyChangedSignal("CanCollide"):Connect(function()
+					if active and not p.CanCollide then
+						p.CanCollide = true
+					end
+				end))
 			end
+		end
+		if not origCol[hrp] then
+			table.insert(collideParts, hrp)
+			origCol[hrp] = hrp.CanCollide
+			hrp.CanCollide = true
+			table.insert(colConns, hrp:GetPropertyChangedSignal("CanCollide"):Connect(function()
+				if active and not hrp.CanCollide then
+					hrp.CanCollide = true
+				end
+			end))
 		end
 
 		activeFlingCount += 1
@@ -9194,27 +9711,58 @@ end)()
 			hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
 		end)
 
-		local FLING_LIN = Vector3.new(260000, 420000, 260000)
+		local startPos = tPart.Position
+		local lastTargetPos = startPos
+		local smoothedVel = tPart.AssemblyLinearVelocity
+		-- Odd attempts: 16-way multi-ring void-cliff direction + 1.15M Y lift so NPCs clear ledges/walls into abyss;
+		-- even attempts: BOSS GUI classic 500k/1M/500k sky launch
+		local FLING_LIN = Vector3.new(500000, 1000000, 500000)
+		local attemptNum = flingAttempts[targetModel] or 1
+		if (attemptNum % 2) == 1 then
+			local rp = RaycastParams.new()
+			rp.FilterType = Enum.RaycastFilterType.Exclude
+			local excl = { char }
+			local gPl = workspace:FindFirstChild("Game") and workspace.Game:FindFirstChild("Players")
+			if gPl then table.insert(excl, gPl) end
+			if safetyFloorFolder then table.insert(excl, safetyFloorFolder) end
+			if safePerchPart then table.insert(excl, safePerchPart) end
+			rp.FilterDescendantsInstances = excl
+			local bestDir = nil
+			local bestScore = -1e9
+			for i = 0, 15 do
+				local ang = (i / 16) * math.pi * 2
+				local dir = Vector3.new(math.cos(ang), 0, math.sin(ang))
+				local hWall = workspace:Raycast(startPos + Vector3.new(0, 14, 0), dir * 160, rp)
+				local h140 = workspace:Raycast(startPos + dir * 140 + Vector3.new(0, 60, 0), Vector3.new(0, -350, 0), rp)
+				local h220 = workspace:Raycast(startPos + dir * 220 + Vector3.new(0, 60, 0), Vector3.new(0, -350, 0), rp)
+				local sc = (not hWall and 1200 or ((hWall.Position - startPos).Magnitude * 4))
+					+ (not h140 and 2000 or math.max(0, startPos.Y - h140.Position.Y) * 5)
+					+ (not h220 and 2500 or math.max(0, startPos.Y - h220.Position.Y) * 5)
+				if sc > bestScore then
+					bestScore = sc
+					bestDir = dir
+				end
+			end
+			if bestDir and bestScore >= 2600 then
+				FLING_LIN = Vector3.new(bestDir.X * 750000, 900000, bestDir.Z * 750000)
+			end
+		end
 		local FLING_ROT = Vector3.new(9000000, 9000000, 9000000)
 		local angle = 0
-		local startPos = tPart.Position
 		local t0 = os.clock()
-		local active = true
 
 		local function computeLockCF(advance)
 			if advance then angle = (angle + 135) % 360 end
 			local elapsed = os.clock() - t0
-			local vel = tPart.AssemblyLinearVelocity
-			local hVel = Vector3.new(vel.X, 0, vel.Z)
-			local smallLead = Vector3.zero
-			if tHum and tHum.MoveDirection.Magnitude > 0.05 then
-				local stepAlpha = math.sin(elapsed * 22) * 0.5 + 0.5
-				smallLead = tHum.MoveDirection.Unit * (stepAlpha * 2.5)
-			elseif hVel.Magnitude > 2 and hVel.Magnitude < 60 then
-				smallLead = hVel * 0.05
+			local mv = tHum and tHum.MoveDirection or Vector3.zero
+			local lead = (mv.Magnitude > 0.05) and (mv.Unit * (math.sin(elapsed * 26) * 0.5 + 0.5) * 3.0) or Vector3.zero
+			local jit = Vector3.new(math.cos(elapsed * 37) * 0.4, math.sin(elapsed * 45) * 0.55, math.sin(elapsed * 37) * 0.4)
+			local lockPos = tPart.Position + lead + jit
+			local minSafeY = math.max(6785, startPos.Y - 8)
+			if lockPos.Y < minSafeY then
+				lockPos = Vector3.new(lockPos.X, minSafeY, lockPos.Z)
 			end
-			local offset = smallLead + Vector3.new(0, math.sin(elapsed * 45) * 0.65, 0)
-			return CFrame.new(tPart.Position + offset) * CFrame.Angles(math.rad(90), math.rad(angle), 0)
+			return CFrame.new(lockPos) * CFrame.Angles(math.rad(90), math.rad(angle), 0)
 		end
 
 		local rConn = RunService.PreRender:Connect(function()
@@ -9222,10 +9770,23 @@ end)()
 			if isCharacterGrabbedOrDrained(char, hrp, hum) then active = false return end
 			if hrp.Parent then hrp.AssemblyLinearVelocity = Vector3.zero end
 		end)
+		local preSimConn = RunService.PreSimulation:Connect(function()
+			if not active or not targetModel.Parent or not tPart.Parent or not char.Parent then return end
+			if isCharacterGrabbedOrDrained(char, hrp, hum) then active = false return end
+			if tPart.Position.Y < math.max(6770, startPos.Y - 18) or tPart.Position.Y > (startPos.Y + 260) then active = false return end
+			if (tPart.Position - startPos).Magnitude > 165 then active = false return end
+			for _, p in ipairs(collideParts) do
+				if p.Parent then p.CanCollide = true end
+			end
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			char:PivotTo(computeLockCF(false))
+			hrp.AssemblyAngularVelocity = FLING_ROT
+		end)
 		local sConn = RunService.Stepped:Connect(function()
 			if not active or not targetModel.Parent or not tPart.Parent or not char.Parent then return end
 			if isCharacterGrabbedOrDrained(char, hrp, hum) then active = false return end
-			if tPart.Position.Y < 6200 or tPart.Position.Y > 7500 then active = false return end
+			if tPart.Position.Y < math.max(6770, startPos.Y - 18) or tPart.Position.Y > (startPos.Y + 260) then active = false return end
+			if (tPart.Position - startPos).Magnitude > 165 then active = false return end
 			for _, p in ipairs(collideParts) do
 				if p.Parent then p.CanCollide = true end
 			end
@@ -9236,7 +9797,8 @@ end)()
 		local pConn = RunService.PostSimulation:Connect(function()
 			if not active or not targetModel.Parent or not tPart.Parent or not char.Parent then return end
 			if isCharacterGrabbedOrDrained(char, hrp, hum) then active = false return end
-			if tPart.Position.Y < 6200 or tPart.Position.Y > 7500 then active = false return end
+			if tPart.Position.Y < math.max(6770, startPos.Y - 18) or tPart.Position.Y > (startPos.Y + 260) then active = false return end
+			if (tPart.Position - startPos).Magnitude > 165 then active = false return end
 			char:PivotTo(computeLockCF(false))
 			hrp.AssemblyLinearVelocity = FLING_LIN
 			hrp.AssemblyAngularVelocity = FLING_ROT
@@ -9249,18 +9811,22 @@ end)()
 			end
 			local rp = RaycastParams.new()
 			rp.FilterType = Enum.RaycastFilterType.Exclude
-			rp.FilterDescendantsInstances = { char }
+			local excl = { char }
+			if safetyFloorFolder then table.insert(excl, safetyFloorFolder) end
+			if safePerchPart then table.insert(excl, safePerchPart) end
+			rp.FilterDescendantsInstances = excl
 			local hit = workspace:Raycast(pos + Vector3.new(0, 30, 0), Vector3.new(0, -100, 0), rp)
 			if hit then
 				return CFrame.new(hit.Position + Vector3.new(0, 3.5, 0))
 			end
-			return CFrame.new(pos)
+			return lastSafeStageCF or CFrame.new(-5999, 6803.5, 70)
 		end
 
-		local safeReturnCF = returnCF or getSafeGroundedCFrame(returnCF)
+		local safeReturnCF = getSafeGroundedCFrame(returnCF)
 		local launched = false
 		local grabbedAbort = false
-		while active and isInstanceAlive() and raidsState.autoPlay and (os.clock() - t0) < 2.2 do
+		local highVelTicks = 0
+		while active and isInstanceAlive() and raidsState.autoPlay and (os.clock() - t0) < 2.5 do
 			if isCharacterGrabbedOrDrained(char, hrp, hum) then
 				grabbedAbort = true
 				break
@@ -9269,23 +9835,49 @@ end)()
 				launched = true
 				break
 			end
-			local dst = (tPart.Position - startPos).Magnitude
-			if dst > 300 or tPart.Position.Y < 6100 or tPart.Position.Y > 7300 then
+			local newPos = tPart.Position
+			local dst = (newPos - startPos).Magnitude
+			local vertMoved = newPos.Y - startPos.Y
+			local rawVel = tPart.AssemblyLinearVelocity
+			local spd = rawVel.Magnitude
+			-- Only consider launched once NPC actually leaves arena / drops below ledge / flies high & fast
+			if dst > 155 or newPos.Y < math.max(6770, startPos.Y - 18) or newPos.Y > (startPos.Y + 140) or (dst > 85 and spd > 120) then
 				launched = true
-				flingBackoff[targetModel] = os.clock() + 3.0
+				flingBackoff[targetModel] = os.clock() + 1.8
 				break
+			elseif spd > 220 then
+				highVelTicks += 1
+				if highVelTicks >= 3 and (dst > 45 or math.abs(vertMoved) > 24) then
+					launched = true
+					flingBackoff[targetModel] = os.clock() + 1.8
+					break
+				end
+			else
+				highVelTicks = 0
 			end
 			char:PivotTo(computeLockCF(true))
 			hrp.AssemblyLinearVelocity = FLING_LIN
 			hrp.AssemblyAngularVelocity = FLING_ROT
-			RunService.Heartbeat:Wait()
+			local dt = RunService.Heartbeat:Wait()
+			if tPart.Parent then
+				local curPos = tPart.Position
+				local measuredVel = (curPos - lastTargetPos) / math.max(dt, 1 / 240)
+				lastTargetPos = curPos
+				local curRaw = tPart.AssemblyLinearVelocity
+				local blended = (measuredVel.Magnitude < 200) and curRaw:Lerp(measuredVel, 0.45) or curRaw
+				smoothedVel = smoothedVel:Lerp(blended, 0.7)
+			end
 		end
 
 		active = false
+		for _, c in ipairs(colConns) do
+			pcall(function() c:Disconnect() end)
+		end
 		if hrp.Parent then
 			hrp.Anchored = true
 		end
 		rConn:Disconnect()
+		preSimConn:Disconnect()
 		sConn:Disconnect()
 		pConn:Disconnect()
 		bv:Destroy()
@@ -9300,18 +9892,25 @@ end)()
 			if p.Parent then p.CanCollide = oc end
 		end
 		if grabbedAbort then
-			-- Move cleanly above solid ground with collisions restored, then lock in place until Blood Drain ends
+			-- Move cleanly above solid ground with collisions restored, then lock in place until Blood Drain release
 			if char.Parent and hrp.Parent then
 				char:PivotTo(getSafeGroundedCFrame(safeReturnCF))
 			end
 			while isInstanceAlive() and raidsState.autoPlay and char.Parent and hrp.Parent
-				and (isCharacterGrabbedOrDrained(char, hrp, hum) or char:GetAttribute("Stunned") == true) do
+				and isCharacterGrabbedOrDrained(char, hrp, hum) do
 				hrp.Anchored = true
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				hrp.AssemblyAngularVelocity = Vector3.zero
 				task.wait(0.05)
 			end
-			task.wait(0.15)
+			if hrp.Parent then hrp.Anchored = false end
+			if isInstanceAlive() and raidsState.autoPlay and char.Parent and hrp.Parent and char:GetAttribute("Stunned") == true then
+				parkOnSafePerch(char, hrp, safeReturnCF.Position)
+				while isInstanceAlive() and raidsState.autoPlay and char.Parent and hrp.Parent and char:GetAttribute("Stunned") == true do
+					task.wait(0.05)
+				end
+			end
+			task.wait(0.1)
 			if char.Parent and hrp.Parent then
 				char:PivotTo(getSafeGroundedCFrame(safeReturnCF))
 			end
@@ -9321,11 +9920,13 @@ end)()
 		if hrp.Parent then
 			hrp.AssemblyLinearVelocity = Vector3.zero
 			hrp.AssemblyAngularVelocity = Vector3.zero
+			pcall(function() hum:ChangeState(Enum.HumanoidStateType.GettingUp) end)
 			task.wait(0.05)
 			if hrp.Parent then
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				hrp.AssemblyAngularVelocity = Vector3.zero
 				hrp.Anchored = false
+				pcall(function() hum:ChangeState(Enum.HumanoidStateType.GettingUp) end)
 			end
 		end
 		activeFlingCount = math.max(0, activeFlingCount - 1)
@@ -9347,6 +9948,8 @@ end)()
 	end
 
 	local ringAttemptBackoff = {}
+	local ringFailCounts = {}
+	local busyCollectingRing = false
 
 	local function pickNearestSpareRing(hrp, rr)
 		if not hrp or not rr then return nil, nil end
@@ -9368,9 +9971,10 @@ end)()
 						local p = c.PrimaryPart or c:FindFirstChildWhichIsA("BasePart", true)
 						pos = p and p.Position or c:GetPivot().Position
 					end
-					if pos then
+					-- Stay on current stage elevation band so we don't warp down to a previous stage's leftover ring
+					if pos and math.abs(pos.Y - myPos.Y) <= 65 then
 						local d = (myPos - pos).Magnitude
-						if d < bestDist then
+						if d < bestDist and d <= 320 then
 							bestRing, bestPos, bestDist = c, pos, d
 						end
 					end
@@ -9385,33 +9989,45 @@ end)()
 		local claimedAttr = "Claimed_" .. tostring(LocalPlayer.UserId)
 		if ringObj:GetAttribute(claimedAttr) == true then return true end
 
-		appMod.combat.releaseLock(raidCombatState)
-		hrp.Anchored = false
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		hrp.AssemblyAngularVelocity = Vector3.zero
-		hrp.CFrame = CFrame.new(ringPos + Vector3.new(0, 2.2, 0))
-		task.wait(0.08)
+		busyCollectingRing = true
+		local success = false
+		local okRun = pcall(function()
+			raidCombatState.activeTarget = nil
+			appMod.combat.releaseLock(raidCombatState)
+			appMod.combat.setNoclip(raidCombatState, char, false)
+			hrp.Anchored = false
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.CFrame = CFrame.new(ringPos + Vector3.new(0, 2.5, 0))
+			task.wait(0.22)
 
-		local fired = false
-		for _, d in ipairs(ringObj:GetDescendants()) do
-			if d:IsA("ProximityPrompt") and d.Enabled then
-				if fireInstantPrompt(d) then
+			local fired = false
+			for _, d in ipairs(ringObj:GetDescendants()) do
+				if d:IsA("ProximityPrompt") and d.Enabled then
+					if fireInstantPrompt(d) then
+						fired = true
+					end
+				elseif d:IsA("TouchTransmitter") and d.Parent and d.Parent:IsA("BasePart") and typeof(firetouchinterest) == "function" then
+					pcall(firetouchinterest, hrp, d.Parent, 0)
+					pcall(firetouchinterest, hrp, d.Parent, 1)
 					fired = true
 				end
-			elseif d:IsA("TouchTransmitter") and d.Parent and d.Parent:IsA("BasePart") and typeof(firetouchinterest) == "function" then
-				pcall(firetouchinterest, hrp, d.Parent, 0)
-				pcall(firetouchinterest, hrp, d.Parent, 1)
-				fired = true
 			end
-		end
-		task.wait(0.08)
+			task.wait(0.18)
 
-		if ringObj:GetAttribute(claimedAttr) == true or not ringObj.Parent then
-			raidCombatState.ringsClaimed += 1
-			return true
-		end
-		ringAttemptBackoff[ringObj] = os.clock() + (fired and 1.5 or 3.0)
-		return false
+			if ringObj:GetAttribute(claimedAttr) == true or not ringObj.Parent then
+				raidCombatState.ringsClaimed += 1
+				ringFailCounts[ringObj] = nil
+				success = true
+			else
+				local fails = (ringFailCounts[ringObj] or 0) + 1
+				ringFailCounts[ringObj] = fails
+				-- After 2 failed claims (e.g. equipped ring cap or unclaimable prop), back off 120s so we never loop-teleport
+				ringAttemptBackoff[ringObj] = os.clock() + ((fails >= 2) and 120 or (fired and 4.0 or 6.0))
+			end
+		end)
+		busyCollectingRing = false
+		return okRun and success
 	end
 
 	local function getTrackerText()
@@ -9448,6 +10064,16 @@ end)()
 		Vector3.new(-5935, 6860, 520),
 	}
 
+	local EAST_FACE_CHECKPOINTS = {
+		Vector3.new(-5788, 6885, 625),
+		Vector3.new(-5735, 6916, 657),
+		Vector3.new(-5679, 6915, 714),
+		Vector3.new(-5672, 6940, 774),
+		Vector3.new(-5665, 7000, 827),
+		Vector3.new(-5649, 7000, 875),
+		Vector3.new(-5665, 7020, 938),
+	}
+
 	local function advanceAcrossBridgeIfReady(char, hrp, rr)
 		if not char or not hrp or not rr then return false end
 		local gates = rr:FindFirstChild("Map") and rr.Map:FindFirstChild("Gates")
@@ -9455,30 +10081,52 @@ end)()
 		local trackerTxt = getTrackerText()
 		local stageNum = getCurrentRaidStageNumber() or 1
 		local needBridge = (stageNum == 1) and ((south and south:GetAttribute("Open") == true) or trackerTxt:lower():find("bridge") ~= nil)
-		if not needBridge then return false end
+		local needClimb = (stageNum == 2) and (trackerTxt:lower():find("first door") ~= nil or trackerTxt:lower():find("climb") ~= nil)
+		if not needBridge and not needClimb then return false end
 
 		local rp = RaycastParams.new()
 		rp.FilterType = Enum.RaycastFilterType.Exclude
-		rp.FilterDescendantsInstances = { char }
+		local excl = { char }
+		if safetyFloorFolder then table.insert(excl, safetyFloorFolder) end
+		if safePerchPart then table.insert(excl, safePerchPart) end
+		rp.FilterDescendantsInstances = excl
 
-		for _, cp in ipairs(BRIDGE_CHECKPOINTS) do
-			if not isInstanceAlive() or not raidsState.autoPlay then break end
-			local hit = workspace:Raycast(cp, Vector3.new(0, -140, 0), rp)
-			local dest = hit and (hit.Position + Vector3.new(0, 3.5, 0)) or Vector3.new(cp.X, 6810, cp.Z)
-			hrp.Anchored = false
-			hrp.AssemblyLinearVelocity = Vector3.zero
-			hrp.CFrame = CFrame.new(dest)
-			task.wait(0.32)
-			if (getCurrentRaidStageNumber() or 1) >= 2 then
-				-- Also step into FootOfMountain camp center so all 7 knights activate cleanly
-				local campHit = workspace:Raycast(Vector3.new(-5935, 6860, 520), Vector3.new(0, -140, 0), rp)
-				if campHit then
-					hrp.CFrame = CFrame.new(campHit.Position + Vector3.new(0, 3.5, 0))
+		if needBridge then
+			for _, cp in ipairs(BRIDGE_CHECKPOINTS) do
+				if not isInstanceAlive() or not raidsState.autoPlay then break end
+				local hit = workspace:Raycast(cp, Vector3.new(0, -140, 0), rp)
+				local dest = hit and (hit.Position + Vector3.new(0, 3.5, 0)) or Vector3.new(cp.X, 6810, cp.Z)
+				hrp.Anchored = false
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.CFrame = CFrame.new(dest)
+				task.wait(0.32)
+				if (getCurrentRaidStageNumber() or 1) >= 2 then
+					local campHit = workspace:Raycast(Vector3.new(-5935, 6860, 520), Vector3.new(0, -140, 0), rp)
+					if campHit then
+						hrp.CFrame = CFrame.new(campHit.Position + Vector3.new(0, 3.5, 0))
+					end
+					return true
 				end
-				return true
 			end
+			return true
 		end
-		return true
+
+		if needClimb then
+			for _, cp in ipairs(EAST_FACE_CHECKPOINTS) do
+				if not isInstanceAlive() or not raidsState.autoPlay then break end
+				local hit = workspace:Raycast(cp, Vector3.new(0, -140, 0), rp)
+				local dest = hit and (hit.Position + Vector3.new(0, 3.5, 0)) or Vector3.new(cp.X, cp.Y - 30, cp.Z)
+				hrp.Anchored = false
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.CFrame = CFrame.new(dest)
+				task.wait(0.42)
+				if (getCurrentRaidStageNumber() or 2) >= 3 then
+					return true
+				end
+			end
+			return true
+		end
+		return false
 	end
 
 	local function pickNextObjectivePos(rr, hrp)
@@ -9525,16 +10173,52 @@ end)()
 		return nil, nil
 	end
 
-	RunService.Heartbeat:Connect(function()
-		if not isInstanceAlive() then return end
-		if not raidsState.autoPlay then return end
-		if not isInsideActiveRaid() then return end
-		if not appMod.combat then return end
+	local raidHbConn = nil
+	raidHbConn = RunService.Heartbeat:Connect(function()
+		if not isInstanceAlive() then
+			if raidHbConn then
+				raidHbConn:Disconnect()
+				raidHbConn = nil
+			end
+			destroyRaidSafetyFloor(true)
+			destroySafePerch()
+			return
+		end
+		if not isInsideActiveRaid() then
+			if safetyFloorFolder then destroyRaidSafetyFloor(false) end
+			destroySafePerch()
+			lastSafeStageCF = nil
+			return
+		end
 
 		local char = LocalPlayer.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		ensureRaidSafetyFloor(hrp and hrp.Position.Y or nil)
 		if not char or not hrp or not hum or hum.Health <= 0 then return end
+
+		-- Track real raid stage floor & prevent falling off-map or below void boundary (even manually)
+		local p = hrp.Position
+		if p.Y >= 6794 and math.abs(p.X - (-6000)) <= 1200 and math.abs(p.Z - 600) <= 1200 and activeFlingCount == 0 then
+			local rp = RaycastParams.new()
+			rp.FilterType = Enum.RaycastFilterType.Exclude
+			local excl = { char }
+			if safetyFloorFolder then table.insert(excl, safetyFloorFolder) end
+			if safePerchPart then table.insert(excl, safePerchPart) end
+			rp.FilterDescendantsInstances = excl
+			local hit = workspace:Raycast(p + Vector3.new(0, 4, 0), Vector3.new(0, -24, 0), rp)
+			if hit and hit.Instance and hit.Instance.CanCollide then
+				lastSafeStageCF = CFrame.new(hit.Position + Vector3.new(0, 3.5, 0))
+			end
+		elseif (p.Y < 6765 or math.abs(p.X - (-6000)) > 1400 or math.abs(p.Z - 600) > 1400) and activeFlingCount == 0 then
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.CFrame = lastSafeStageCF or CFrame.new(-5999, 6803.5, 70)
+		end
+
+		if not raidsState.autoPlay then return end
+		if busyCollectingRing then return end
+		if not appMod.combat then return end
 		if isCharacterGrabbedOrDrained(char, hrp, hum) then
 			appMod.combat.setNoclip(raidCombatState, char, false)
 			raidCombatState.usedNoclipLatch = false
@@ -9545,9 +10229,19 @@ end)()
 		end
 		if appMod.combat.isStandSummoned and not appMod.combat.isStandSummoned(char) then return end
 
-		local targetModel, tHrp, tHum = pickNearestRingsEnemy(hrp)
+		local targetModel, tHrp, tHum = nil, nil, nil
+		if raidCombatState.activeTarget and raidCombatState.activeTarget.Parent then
+			local curHrp, curHum = appMod.combat.isModelAlive(raidCombatState.activeTarget)
+			if curHrp and curHum and curHum.Health > 0 and curHrp.Position.Y >= 6500 then
+				targetModel, tHrp, tHum = raidCombatState.activeTarget, curHrp, curHum
+			end
+		end
+		if not targetModel then
+			targetModel, tHrp, tHum = pickNearestRingsEnemy(hrp)
+		end
 		if not targetModel or not tHrp or not tHum then return end
-		local useAutofarm = (raidsState.killMode == "Autofarm") or ((flingAttempts[targetModel] or 0) >= 5)
+		local inBurst = ((autofarmBurstUntil[targetModel] or 0) > os.clock())
+		local useAutofarm = (raidsState.killMode == "Autofarm") or inBurst or ((flingAttempts[targetModel] or 0) >= 8)
 		if not useAutofarm then return end
 
 		raidCombatState.latchMode = "Below (Face Up)"
@@ -9601,7 +10295,10 @@ end)()
 				-- Ensure above-ground safe height before locking in place
 				local rp = RaycastParams.new()
 				rp.FilterType = Enum.RaycastFilterType.Exclude
-				rp.FilterDescendantsInstances = { char }
+				local excl = { char }
+				if safetyFloorFolder then table.insert(excl, safetyFloorFolder) end
+				if safePerchPart then table.insert(excl, safePerchPart) end
+				rp.FilterDescendantsInstances = excl
 				local hit = workspace:Raycast(Vector3.new(hrp.Position.X, math.max(hrp.Position.Y, 6800) + 30, hrp.Position.Z), Vector3.new(0, -100, 0), rp)
 				if hit and hrp.Position.Y < hit.Position.Y + 2 then
 					hrp.CFrame = CFrame.new(hit.Position + Vector3.new(0, 3.5, 0))
@@ -9610,14 +10307,21 @@ end)()
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				hrp.AssemblyAngularVelocity = Vector3.zero
 				while isInstanceAlive() and raidsState.autoPlay and char.Parent and hrp.Parent
-					and (isCharacterGrabbedOrDrained(char, hrp, hum) or char:GetAttribute("Stunned") == true) do
+					and isCharacterGrabbedOrDrained(char, hrp, hum) do
 					hrp.Anchored = true
 					hrp.AssemblyLinearVelocity = Vector3.zero
 					hrp.AssemblyAngularVelocity = Vector3.zero
 					task.wait(0.05)
 				end
-				task.wait(0.15)
+				task.wait(0.1)
 				if hrp.Parent then hrp.Anchored = false end
+				-- If still stunned after Blood Drain releases, wait safely on unanchored sky perch above NPCs
+				if isInstanceAlive() and raidsState.autoPlay and char.Parent and hrp.Parent and char:GetAttribute("Stunned") == true then
+					parkOnSafePerch(char, hrp, (lastSafeStageCF and lastSafeStageCF.Position) or hrp.Position)
+					while isInstanceAlive() and raidsState.autoPlay and char.Parent and hrp.Parent and char:GetAttribute("Stunned") == true do
+						task.wait(0.05)
+					end
+				end
 				continue
 			elseif hrp.Anchored and not autoCollectState.busyBarge then
 				hrp.Anchored = false
@@ -9625,26 +10329,50 @@ end)()
 
 			local rr = findActiveRingsContainer()
 
-			-- 1. Always collect any unclaimed SpareRing first
-			local targetModel, tHrp, tHum = pickNearestRingsEnemy(hrp)
-			local ringObj, ringPos = pickNearestSpareRing(hrp, rr)
-			if ringObj and ringPos then
-				collectSpareRing(ringObj, ringPos, char, hrp)
+			-- Low-HP Emergency Perch: retreat onto unanchored sky perch to regen safely if HP < 40%
+			if hum.MaxHealth > 0 and hum.Health < (hum.MaxHealth * 0.40) then
+				raidCombatState.activeTarget = nil
+				parkOnSafePerch(char, hrp, (lastSafeStageCF and lastSafeStageCF.Position) or hrp.Position)
+				local regT0 = os.clock()
+				while isInstanceAlive() and raidsState.autoPlay and char.Parent and hrp.Parent and hum.Health > 0
+					and hum.Health < (hum.MaxHealth * 0.75) and (os.clock() - regT0) < 10 do
+					task.wait(0.2)
+				end
 				continue
 			end
 
-			-- 2. Fight or Fling nearest Raid NPC
+			-- 1. Select Raid NPC target (only collect SpareRings once wave/room is clear so combat isn't interrupted)
+			local targetModel, tHrp, tHum = nil, nil, nil
+			if raidCombatState.activeTarget and raidCombatState.activeTarget.Parent then
+				local curHrp, curHum = appMod.combat.isModelAlive(raidCombatState.activeTarget)
+				if curHrp and curHum and curHum.Health > 0 and curHrp.Position.Y >= 6500
+					and raidCombatState.activeTarget:GetAttribute("PassedOut") ~= true and curHum.Health > 1.2 then
+					targetModel, tHrp, tHum = raidCombatState.activeTarget, curHrp, curHum
+				end
+			end
+			if not targetModel then
+				targetModel, tHrp, tHum = pickNearestRingsEnemy(hrp)
+			end
+
+			-- 2. Fight or Fling nearest Raid NPC (Fling -> 3s temp Autofarm backup -> retry Fling -> rare permanent fallback at 8 fails)
 			if targetModel and tHrp and tHum then
-				if raidsState.killMode == "Fling" and (flingAttempts[targetModel] or 0) < 5 then
-					flingAttempts[targetModel] = (flingAttempts[targetModel] or 0) + 1
+				local attempts = flingAttempts[targetModel] or 0
+				local inBurst = ((autofarmBurstUntil[targetModel] or 0) > os.clock())
+				if raidsState.killMode == "Fling" and not inBurst and attempts < 8 then
+					attempts += 1
+					flingAttempts[targetModel] = attempts
 					appMod.combat.releaseLock(raidCombatState)
 					raidCombatState.activeTarget = targetModel
 					local stageNum = getCurrentRaidStageNumber() or 1
 					local safeCF = (stageNum == 1) and CFrame.new(-5999, 6803.5, 70)
 						or (stageNum == 2) and CFrame.new(-5935, 6827, 520)
-						or hrp.CFrame
-					flingRaidTarget(targetModel, char, hrp, hum, safeCF)
+						or (lastSafeStageCF or hrp.CFrame)
+					local okLaunched = flingRaidTarget(targetModel, char, hrp, hum, safeCF)
 					raidCombatState.activeTarget = nil
+					-- If 2 flings didn't finish/launch this target, run a 3s Autofarm backup burst to chip/reposition before retrying Fling
+					if not okLaunched and targetModel.Parent and tHum.Health > 0 and (attempts % 2 == 0) and attempts < 8 then
+						autofarmBurstUntil[targetModel] = os.clock() + 3.0
+					end
 					waitDur = 0.03
 					continue
 				end
@@ -9680,7 +10408,8 @@ end)()
 				continue
 			end
 
-			-- 3. Collect remaining SpareRings anywhere in the raid if no enemies alive
+			-- 3. Collect remaining SpareRings anywhere in the raid once current wave/room enemies are clear
+			local ringObj, ringPos = pickNearestSpareRing(hrp, rr)
 			if ringObj and ringPos then
 				collectSpareRing(ringObj, ringPos, char, hrp)
 				continue
@@ -10122,16 +10851,16 @@ local function serializeCurrentConfig()
 			tweenSpeed = configControls.tweenSpeed and configControls.tweenSpeed.getValue() or autoCollectState.tweenSpeed,
 			delayTime  = configControls.delayTime and configControls.delayTime.getValue() or autoCollectState.delayTime,
 			running    = autoCollectState.running == true,
-			ecoMode     = configControls.ecoMode and configControls.ecoMode.getState() or ecoState.enabled,
+			ecoMode     = configControls.ecoMode and configControls.ecoMode.getState() or (appMod.ecoState and appMod.ecoState.enabled or false),
 			ecoKey      = configControls.ecoMode and configControls.ecoMode.getKeybind and configControls.ecoMode.getKeybind() or nil,
-			no3dRender  = configControls.no3dRender and configControls.no3dRender.getState() or ecoState.no3d,
+			no3dRender  = configControls.no3dRender and configControls.no3dRender.getState() or (appMod.ecoState and appMod.ecoState.no3d or false),
 			no3dKey     = configControls.no3dRender and configControls.no3dRender.getKeybind and configControls.no3dRender.getKeybind() or nil,
 			autoPlay    = configControls.autoPlay and configControls.autoPlay.getState() or autoCollectState.autoPlay == true,
 			autoPlayKey = configControls.autoPlay and configControls.autoPlay.getKeybind and configControls.autoPlay.getKeybind() or nil,
 		},
 		perf = {
-			ecoMode          = configControls.ecoMode and configControls.ecoMode.getState() or ecoState.enabled,
-			no3dRender       = configControls.no3dRender and configControls.no3dRender.getState() or ecoState.no3d,
+			ecoMode          = configControls.ecoMode and configControls.ecoMode.getState() or (appMod.ecoState and appMod.ecoState.enabled or false),
+			no3dRender       = configControls.no3dRender and configControls.no3dRender.getState() or (appMod.ecoState and appMod.ecoState.no3d or false),
 			autoPlay         = configControls.autoPlay and configControls.autoPlay.getState() or autoCollectState.autoPlay == true,
 			hideWhileWaiting = configControls.hideWhileWaiting and configControls.hideWhileWaiting.getState() or (appMod.isHideWhileWaitingEnabled and appMod.isHideWhileWaitingEnabled() == true),
 			autoCloak        = configControls.autoCloak and configControls.autoCloak.getState() or (appMod.isAutoCloakEnabled and appMod.isAutoCloakEnabled() == true),
@@ -10147,12 +10876,12 @@ local function serializeCurrentConfig()
 			keepRespawnProtKey  = configControls.keepRespawnProt and configControls.keepRespawnProt.getKeybind() or nil,
 			fly          = configControls.fly and configControls.fly.getState() or false,
 			flyKey       = configControls.fly and configControls.fly.getKeybind() or nil,
-			flySpeed     = configControls.flySpeed and configControls.flySpeed.getValue() or flySpeed,
+			flySpeed     = configControls.flySpeed and configControls.flySpeed.getValue() or (appMod.move and appMod.move.flySpeed or 50),
 			noclip       = configControls.noclip and configControls.noclip.getState() or false,
 			noclipKey    = configControls.noclip and configControls.noclip.getKeybind() or nil,
 			walkspeed    = configControls.walkspeed and configControls.walkspeed.getState() or false,
 			wsKey        = configControls.walkspeed and configControls.walkspeed.getKeybind() or nil,
-			wsSpeed      = configControls.wsSpeed and configControls.wsSpeed.getValue() or wsSpeed,
+			wsSpeed      = configControls.wsSpeed and configControls.wsSpeed.getValue() or (appMod.move and appMod.move.wsSpeed or 16),
 		},
 		bosses       = appMod.serializeBossConfig and appMod.serializeBossConfig() or nil,
 		eliminations = appMod.serializeElimConfig and appMod.serializeElimConfig() or nil,
@@ -11038,7 +11767,7 @@ end)()
 		end)
 
 		local collectShim = { state = { shownCount = 0 } }
-		buildAutoCollectBody(collectShim, subHost)
+		appMod.buildAutoCollectBody(collectShim, subHost)
 
 		local elimShim = { state = { shownCount = 0 } }
 		appMod.buildEliminationsBody(elimShim, subHost)
@@ -11120,17 +11849,19 @@ end)()
 end)()
 
 for i, tab in ipairs(tabs) do
-	tab.tabBtn = buildTabBtn(tab, i - 1, tabBar)
+	tab.tabBtn = appMod.buildTabBtn(tab, i - 1, tabBar)
 	if tab.isRaids then
 		appMod.buildRaidsBody(tab, main)
 	elseif tab.isAutoFarm then
 		appMod.buildAutoFarmBody(tab, main)
 	elseif tab.isMisc then
-		buildMiscBody(tab, main)
+		appMod.buildMiscBody(tab, main)
+	elseif tab.isNotifications then
+		appMod.buildNotificationsBody(tab, main)
 	elseif tab.isConfigs then
 		appMod.buildConfigsBody(tab, main)
 	else
-		buildTabBody(tab, main)
+		appMod.buildTabBody(tab, main)
 	end
 end
 
@@ -11308,7 +12039,7 @@ local function createManager(tab)
 			if tab.name == "Scrap Barges" then
 				local pos = getItemPosition(item)
 				if pos then
-					ensureBargePlatform(item, pos + Vector3.new(0, 3, 0))
+					appMod.ensureBargePlatform(item, pos + Vector3.new(0, 3, 0))
 				end
 			end
 			local ok, err = teleportToItem(item)
@@ -11896,3 +12627,132 @@ for _, tab in ipairs(tabs) do
 end
 appMod.refreshBossMonitorUI()
 appMod.autoLoadConfig()
+
+--=====================================================================
+-- World Event Item Webhook Notifier
+-- Watches workspace for item spawns and POSTs to Discord when enabled.
+--=====================================================================
+;(function()
+	-- Items to watch (case-insensitive substring match against instance Name)
+	local WATCH_ITEMS = {
+		"cloak",
+		-- add more here, e.g. "Arrow", "Stone Mask"
+	}
+
+	local COOLDOWN_SEC = 20   -- min seconds between pings for the same item name
+	local lastFiredAt  = {}   -- [lowerName] = os.time()
+	local pendingGuard = {}   -- [instance]  = true  (burst dedup)
+
+	local function isWatched(name)
+		if type(name) ~= "string" then return false end
+		local list = (type(_G.StandOut_WatchItems) == "table" and #_G.StandOut_WatchItems > 0) and _G.StandOut_WatchItems or WATCH_ITEMS
+		local lower = name:lower()
+		for _, pat in ipairs(list) do
+			if lower:find(pat:lower(), 1, true) then return true end
+		end
+		return false
+	end
+
+	local function sendWebhookNotif(itemName, pos)
+		if _G.StandOut_WebhookEnabled ~= true then return end
+		local url = (_G.StandOut_WebhookURL or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		if url == "" then return end
+
+		local cdSec = tonumber(_G.StandOut_WebhookCooldown) or COOLDOWN_SEC
+		local now = os.time()
+		local key = itemName:lower()
+		if (lastFiredAt[key] or 0) + cdSec > now then return end
+		lastFiredAt[key] = now
+
+		_G.StandOut_WebhookLog = _G.StandOut_WebhookLog or {}
+		table.insert(_G.StandOut_WebhookLog, os.date("%H:%M:%S") .. " " .. itemName .. " (" .. LocalPlayer.Name .. ")")
+		if #_G.StandOut_WebhookLog > 20 then table.remove(_G.StandOut_WebhookLog, 1) end
+
+		local posStr = pos and string.format("(%.1f, %.1f, %.1f)", pos.X, pos.Y, pos.Z) or "Unknown"
+
+		local ok, payload = pcall(function()
+			return HttpService:JSONEncode({
+				username = "Stand Out Notifier",
+				embeds = {{
+					title  = "🎁  Item Spawned",
+					color  = 0x00E5FF,
+					fields = {
+						{ name = "Item",        value = "**" .. itemName .. "**",           inline = true  },
+						{ name = "Detected by", value = "`" .. LocalPlayer.Name .. "`",     inline = true  },
+						{ name = "Position",    value = "`" .. posStr .. "`",               inline = false },
+					},
+					footer    = { text = "Stand Out  •  placeId " .. tostring(game.PlaceId) },
+					timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+				}},
+			})
+		end)
+		if not ok then return end
+
+		local reqFn = (typeof(request) == "function" and request)
+			or (type(http) == "table" and http.request)
+			or (type(syn) == "table" and syn.request)
+			or nil
+		if not reqFn then return end
+
+		task.spawn(function()
+			pcall(reqFn, {
+				Url     = url,
+				Method  = "POST",
+				Headers = { ["Content-Type"] = "application/json" },
+				Body    = payload,
+			})
+		end)
+	end
+
+	local function tryNotify(inst)
+		if not isInstanceAlive() then return end
+		if not isWatched(inst.Name) then return end
+		if pendingGuard[inst] then return end
+		pendingGuard[inst] = true
+		task.delay(0.15, function() pendingGuard[inst] = nil end)
+
+		local pos = nil
+		if inst:IsA("BasePart") then
+			pos = inst.Position
+		elseif inst:IsA("Model") then
+			local ok, piv = pcall(function() return inst:GetPivot().Position end)
+			pos = ok and piv or nil
+		end
+		sendWebhookNotif(inst.Name, pos)
+	end
+
+	-- Also fire when a part is added whose *parent model* has a watched name
+	local function tryNotifyParent(inst)
+		if not isInstanceAlive() then return end
+		local par = inst.Parent
+		if not par or not par:IsA("Model") then return end
+		if not isWatched(par.Name) then return end
+		if pendingGuard[par] then return end
+		pendingGuard[par] = true
+		task.delay(0.15, function() pendingGuard[par] = nil end)
+		local ok, pos = pcall(function() return par:GetPivot().Position end)
+		sendWebhookNotif(par.Name, ok and pos or nil)
+	end
+
+	workspace.DescendantAdded:Connect(function(inst)
+		if not isInstanceAlive() then return end
+		tryNotify(inst)
+		tryNotifyParent(inst)
+	end)
+
+	-- Scan items already present when this executes
+	task.spawn(function()
+		for _, inst in ipairs(workspace:GetDescendants()) do
+			if not isInstanceAlive() then return end
+			if isWatched(inst.Name) then
+				local pos = nil
+				if inst:IsA("BasePart") then pos = inst.Position
+				elseif inst:IsA("Model") then
+					local ok, piv = pcall(function() return inst:GetPivot().Position end)
+					pos = ok and piv or nil
+				end
+				sendWebhookNotif(inst.Name, pos)
+			end
+		end
+	end)
+end)()
