@@ -572,7 +572,11 @@ local function rescanScrapPieces(force)
 		end
 	end
 
-	scrapPieces = newPieces
+	table.clear(scrapPieces)
+	for obj, pos in pairs(newPieces) do
+		scrapPieces[obj] = pos
+	end
+	appMod.scrapPieces = scrapPieces
 	if changed then
 		updateScrapBeacons()
 		if activeTab and activeTab.name == "Scrap Barges" and activeTab.rebuild then
@@ -2535,6 +2539,18 @@ end
 			elseif type(_G.StandOut_PopperOrig) == "function" then
 				pcall(debug.setupvalue, fn, idx, _G.StandOut_PopperOrig)
 			end
+		elseif camNoclipOn then
+			task.spawn(function()
+				for _ = 1, 20 do
+					task.wait(0.5)
+					if not isInstanceAlive() or not camNoclipOn then return end
+					local rFn, rIdx = resolvePopperHook()
+					if rFn and rIdx and typeof(debug) == "table" and type(debug.setupvalue) == "function" then
+						pcall(debug.setupvalue, rFn, rIdx, noopPopper)
+						return
+					end
+				end
+			end)
 		end
 	end
 
@@ -2971,7 +2987,7 @@ local function waitUntilStable(maxWait)
 		if state == Enum.HumanoidStateType.Running
 			or state == Enum.HumanoidStateType.RunningNoPhysics
 			or state == Enum.HumanoidStateType.Landed
-			or state == Enum.HumanoidStateType.Idle then
+			or state == Enum.HumanoidStateType.None then
 			return true
 		end
 		task.wait(0.05)
@@ -4748,9 +4764,10 @@ appMod.buildMiscBody = function(tab, parentFrame)
 		if appMod.esp then appMod.esp.showDistance = state end
 	end, true)
 
-	configControls.camNoclip = buildToggle(body, "Camera Noclip (Through Walls)", 106, false, function(state)
+	configControls.camNoclip = buildToggle(body, "Camera Noclip (Through Walls)", 106, true, function(state)
 		if appMod.toggleCameraNoclip then appMod.toggleCameraNoclip(state) end
 	end, true)
+	if appMod.toggleCameraNoclip then appMod.toggleCameraNoclip(true) end
 
 	configControls.keepRespawnProt = buildToggle(body, "Keep Respawn Protection", 142, false, function(state)
 		if appMod.toggleKeepRespawnProtection then appMod.toggleKeepRespawnProtection(state) end
@@ -6163,12 +6180,13 @@ end
 end)()
 
 --=====================================================================
--- Spawned Bosses Monitor (DIO [Night Exclusive, 20m] & Jotaro [20m])
+-- Spawned Bosses Monitor (DIO [Night Exclusive, 20m], Jotaro [20m], Weather Report [20m])
 --=====================================================================
 local bossMonitorState = {
-	monitorDIO    = true,
-	monitorJotaro = true,
-	autoHighlight = false,
+	monitorDIO     = true,
+	monitorJotaro  = true,
+	monitorWeather = true,
+	autoHighlight  = false,
 	eventsById    = {},
 	firstSeen     = {},
 	highlighted   = {},
@@ -6249,10 +6267,22 @@ local function formatCountdown(sec)
 	return string.format("%02d:%02d", m, s)
 end
 
+local function isBossKindWanted(bossKind)
+	if bossKind == "DIO" then return bossMonitorState.monitorDIO end
+	if bossKind == "Jotaro" then return bossMonitorState.monitorJotaro end
+	if bossKind == "Weather Report" then return bossMonitorState.monitorWeather end
+	return false
+end
+
 local function classifyEventBoss(ev)
 	if type(ev) ~= "table" then return nil end
 	local idStr = tostring(ev.Id or "")
-	local bossName = tostring(ev.BossName or "")
+	local bossName = tostring(ev.BossName or ev.Boss or ev.DisplayName or "")
+	-- Weather Report events can share Id = "DIO" while setting BossName = "Weather Report"
+	if bossName == "Weather Report" or bossName:lower():find("weather report", 1, true)
+		or idStr == "WeatherReport" or idStr == "Weather Report" then
+		return "Weather Report"
+	end
 	if idStr == "DIO" or bossName == "DIO" then
 		return "DIO"
 	end
@@ -6266,6 +6296,10 @@ local function classifyModelBoss(model)
 	if not model or not model:IsA("Model") then return nil end
 	if model:GetAttribute("BossNPC") ~= true then return nil end
 	local cfg = tostring(model:GetAttribute("Config") or "")
+	local standAlt = tostring(model:GetAttribute("StandAltName") or "")
+	if cfg == "Weather Report" or cfg == "WeatherReport" or standAlt == "Weather Report" or model.Name:match("^Weather Report") then
+		return "Weather Report"
+	end
 	if cfg == "DIO" or model.Name:match("^DIO") then
 		return "DIO"
 	end
@@ -6333,9 +6367,7 @@ local function gatherActiveBosses()
 		if not bossKind or isWorldEventEnded(ev) then
 			bossMonitorState.eventsById[key] = nil
 		else
-			local wanted = (bossKind == "DIO" and bossMonitorState.monitorDIO)
-				or (bossKind == "Jotaro" and bossMonitorState.monitorJotaro)
-			if wanted then
+			if isBossKindWanted(bossKind) then
 				local rec = {
 					key      = key,
 					bossKind = bossKind,
@@ -6364,9 +6396,7 @@ local function gatherActiveBosses()
 			if bossKind then
 				local hum = m:FindFirstChildOfClass("Humanoid")
 				if not hum or hum.Health > 0 then
-					local wanted = (bossKind == "DIO" and bossMonitorState.monitorDIO)
-						or (bossKind == "Jotaro" and bossMonitorState.monitorJotaro)
-					if wanted then
+					if isBossKindWanted(bossKind) then
 						modelSeen[m] = true
 						if not bossMonitorState.firstSeen[m] then
 							bossMonitorState.firstSeen[m] = os.clock()
@@ -6576,7 +6606,7 @@ appMod.refreshBossMonitorUI = function()
 			row.LayoutOrder = idx
 			row.Parent = listParent
 			corner(row, 6)
-			stroke(row, item.bossKind == "DIO" and C_WARN or C_ACCENT_SOFT, 1, 0.45)
+			stroke(row, item.bossKind == "DIO" and C_WARN or (item.bossKind == "Weather Report" and Color3.fromRGB(95, 195, 255) or C_ACCENT_SOFT), 1, 0.45)
 
 			local titleLbl = Instance.new("TextLabel")
 			titleLbl.Font = Enum.Font.GothamBold
@@ -6708,9 +6738,9 @@ appMod.refreshBossMonitorUI = function()
 
 	tab.empty.Visible = (#bosses == 0)
 	if #bosses == 0 then
-		if not bossMonitorState.monitorDIO and not bossMonitorState.monitorJotaro then
-			tab.empty.Text = "Enable DIO or Jotaro above to monitor bosses."
-		elseif not night and bossMonitorState.monitorDIO and not bossMonitorState.monitorJotaro then
+		if not bossMonitorState.monitorDIO and not bossMonitorState.monitorJotaro and not bossMonitorState.monitorWeather then
+			tab.empty.Text = "Enable DIO, Jotaro, or Weather above to monitor bosses."
+		elseif not night and bossMonitorState.monitorDIO and not bossMonitorState.monitorJotaro and not bossMonitorState.monitorWeather then
 			tab.empty.Text = "No DIO spawned (DIO only spawns at night)."
 		else
 			tab.empty.Text = "No monitored bosses currently spawned."
@@ -6737,16 +6767,13 @@ end
 
 local function hasBossFarmWork()
 	if not bossFarmState.running then return false end
-	if not bossMonitorState.monitorDIO and not bossMonitorState.monitorJotaro then
+	if not bossMonitorState.monitorDIO and not bossMonitorState.monitorJotaro and not bossMonitorState.monitorWeather then
 		return false
 	end
 	for _, ev in pairs(bossMonitorState.eventsById) do
 		local bossKind = classifyEventBoss(ev)
-		if bossKind and not isWorldEventEnded(ev) then
-			if (bossKind == "DIO" and bossMonitorState.monitorDIO)
-				or (bossKind == "Jotaro" and bossMonitorState.monitorJotaro) then
-				return true
-			end
+		if bossKind and not isWorldEventEnded(ev) and isBossKindWanted(bossKind) then
+			return true
 		end
 	end
 	local gameFolder = workspace:FindFirstChild("Game")
@@ -6754,8 +6781,7 @@ local function hasBossFarmWork()
 	if playersFolder then
 		for _, m in ipairs(playersFolder:GetChildren()) do
 			local bossKind = classifyModelBoss(m)
-			if bossKind and ((bossKind == "DIO" and bossMonitorState.monitorDIO)
-				or (bossKind == "Jotaro" and bossMonitorState.monitorJotaro)) then
+			if bossKind and isBossKindWanted(bossKind) then
 				local hum = m:FindFirstChildOfClass("Humanoid")
 				if not hum or hum.Health > 0 then
 					return true
@@ -6796,6 +6822,7 @@ appMod.serializeBossConfig = function()
 	return {
 		monitorDIO     = configControls.bossDIO and configControls.bossDIO.getState() or bossMonitorState.monitorDIO,
 		monitorJotaro  = configControls.bossJotaro and configControls.bossJotaro.getState() or bossMonitorState.monitorJotaro,
+		monitorWeather = configControls.bossWeather and configControls.bossWeather.getState() or bossMonitorState.monitorWeather,
 		autoHighlight  = configControls.bossAutoHL and configControls.bossAutoHL.getState() or bossMonitorState.autoHighlight,
 		farmRunning    = bossFarmState.running == true,
 		autoLight      = bossFarmUi.autoLight and bossFarmUi.autoLight.getState() or bossFarmState.autoLight,
@@ -6812,6 +6839,7 @@ appMod.applyBossConfig = function(cfg)
 	if type(cfg) ~= "table" then return end
 	if configControls.bossDIO and cfg.monitorDIO ~= nil then configControls.bossDIO.setState(cfg.monitorDIO) end
 	if configControls.bossJotaro and cfg.monitorJotaro ~= nil then configControls.bossJotaro.setState(cfg.monitorJotaro) end
+	if configControls.bossWeather and cfg.monitorWeather ~= nil then configControls.bossWeather.setState(cfg.monitorWeather) end
 	if configControls.bossAutoHL and cfg.autoHighlight ~= nil then configControls.bossAutoHL.setState(cfg.autoHighlight) end
 	if bossFarmUi.autoLight and cfg.autoLight ~= nil then bossFarmUi.autoLight.setState(cfg.autoLight) end
 	if bossFarmUi.autoHeavy and cfg.autoHeavy ~= nil then bossFarmUi.autoHeavy.setState(cfg.autoHeavy) end
@@ -6826,7 +6854,7 @@ end
 
 if appMod.registerFarmHandler then
 	appMod.registerFarmHandler("Bosses", {
-		label      = "Bosses (DIO / Jotaro)",
+		label      = "Bosses (DIO / Jotaro / Weather)",
 		isEnabled  = function() return bossFarmState.running == true end,
 		setEnabled = setBossFarmRunning,
 		hasWork    = hasBossFarmWork,
@@ -6916,7 +6944,7 @@ appMod.buildSpawnedBossesBody = function(tab, parentFrame)
 	end)
 	if configControls.bossDIO and configControls.bossDIO.frame then
 		configControls.bossDIO.frame.Position = UDim2.new(0, 0, 0, 0)
-		configControls.bossDIO.frame.Size = UDim2.new(0.333, -4, 0, 24)
+		configControls.bossDIO.frame.Size = UDim2.new(0.25, -4, 0, 24)
 	end
 
 	configControls.bossJotaro = buildMiniToggle(bossFilterRow, "Jotaro", 0, 0, 0, true, function(s)
@@ -6924,8 +6952,17 @@ appMod.buildSpawnedBossesBody = function(tab, parentFrame)
 		task.defer(refreshBossMonitorUI)
 	end)
 	if configControls.bossJotaro and configControls.bossJotaro.frame then
-		configControls.bossJotaro.frame.Position = UDim2.new(0.333, 2, 0, 0)
-		configControls.bossJotaro.frame.Size = UDim2.new(0.333, -4, 0, 24)
+		configControls.bossJotaro.frame.Position = UDim2.new(0.25, 1, 0, 0)
+		configControls.bossJotaro.frame.Size = UDim2.new(0.25, -4, 0, 24)
+	end
+
+	configControls.bossWeather = buildMiniToggle(bossFilterRow, "Weather", 0, 0, 0, true, function(s)
+		bossMonitorState.monitorWeather = s
+		task.defer(refreshBossMonitorUI)
+	end)
+	if configControls.bossWeather and configControls.bossWeather.frame then
+		configControls.bossWeather.frame.Position = UDim2.new(0.50, 2, 0, 0)
+		configControls.bossWeather.frame.Size = UDim2.new(0.25, -4, 0, 24)
 	end
 
 	configControls.bossAutoHL = buildMiniToggle(bossFilterRow, "Auto-HL", 0, 0, 0, false, function(s)
@@ -6939,8 +6976,8 @@ appMod.buildSpawnedBossesBody = function(tab, parentFrame)
 		task.defer(refreshBossMonitorUI)
 	end)
 	if configControls.bossAutoHL and configControls.bossAutoHL.frame then
-		configControls.bossAutoHL.frame.Position = UDim2.new(0.666, 4, 0, 0)
-		configControls.bossAutoHL.frame.Size = UDim2.new(0.334, -4, 0, 24)
+		configControls.bossAutoHL.frame.Position = UDim2.new(0.75, 3, 0, 0)
+		configControls.bossAutoHL.frame.Size = UDim2.new(0.25, -3, 0, 24)
 	end
 
 	local scroll = Instance.new("ScrollingFrame")
@@ -10906,7 +10943,7 @@ local function applyConfigTable(cfg)
 		if configControls.esp and m.espKey ~= nil then configControls.esp.setKeybind(m.espKey) end
 		if configControls.espDistance and m.espDistance ~= nil then configControls.espDistance.setState(m.espDistance) end
 		if configControls.espDistance and m.espDistKey ~= nil then configControls.espDistance.setKeybind(m.espDistKey) end
-		if configControls.camNoclip and m.camNoclip ~= nil then configControls.camNoclip.setState(m.camNoclip) end
+		if configControls.camNoclip and m.camNoclip == true then configControls.camNoclip.setState(true) end
 		if configControls.camNoclip and m.camNoclipKey ~= nil then configControls.camNoclip.setKeybind(m.camNoclipKey) end
 		if configControls.keepRespawnProt and m.keepRespawnProt ~= nil then configControls.keepRespawnProt.setState(m.keepRespawnProt) end
 		if configControls.keepRespawnProt and m.keepRespawnProtKey ~= nil then configControls.keepRespawnProt.setKeybind(m.keepRespawnProtKey) end
@@ -11487,7 +11524,7 @@ end)()
 
 		local labels = {
 			Raids        = "Raids (Donatello)",
-			Bosses       = "Bosses (DIO / Jotaro)",
+			Bosses       = "Bosses (DIO / Jotaro / Weather)",
 			AutoCollect  = "Auto Collect (Items / Barges)",
 			Eliminations = "Elims. (Contracts)",
 		}
