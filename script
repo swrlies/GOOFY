@@ -1392,39 +1392,89 @@ end
 
 local function setCharCollide(char, disableCollide)
 	if not char then return end
-	if movePerfCache.ncChar ~= char or not movePerfCache.ncParts then
-		movePerfCache.ncChar = char
-		movePerfCache.ncHum = char:FindFirstChildOfClass("Humanoid")
-		local parts = {}
-		for _, p in ipairs(char:GetDescendants()) do
-			if p:IsA("BasePart") then
-				table.insert(parts, p)
-			end
-		end
-		movePerfCache.ncParts = parts
-	end
-	local hum = movePerfCache.ncHum
-	if hum and hum.Parent then
-		hum:SetStateEnabled(Enum.HumanoidStateType.Climbing, not disableCollide)
-		hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, not disableCollide)
-		hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, not disableCollide)
-	end
-	for _, p in ipairs(movePerfCache.ncParts) do
-		if p and p.Parent then
-			if disableCollide then
-				if origCollide[p] == nil then origCollide[p] = p.CanCollide end
-				if p.CanCollide then p.CanCollide = false end
-			else
-				if origCollide[p] ~= nil then
-					p.CanCollide = origCollide[p]
-				else
-					p.CanCollide = true
+	if disableCollide then
+		if movePerfCache.ncChar ~= char or not movePerfCache.ncParts then
+			movePerfCache.ncChar = char
+			movePerfCache.ncHum = char:FindFirstChildOfClass("Humanoid")
+			local parts = {}
+			for _, p in ipairs(char:GetDescendants()) do
+				if p:IsA("BasePart") then
+					table.insert(parts, p)
 				end
 			end
+			movePerfCache.ncParts = parts
+			if movePerfCache.ncDescConn then
+				pcall(function() movePerfCache.ncDescConn:Disconnect() end)
+			end
+			movePerfCache.ncDescConn = char.DescendantAdded:Connect(function(d)
+				if d:IsA("BasePart") and movePerfCache.ncChar == char and movePerfCache.ncParts then
+					table.insert(movePerfCache.ncParts, d)
+				end
+			end)
+		end
+		local hum = movePerfCache.ncHum
+		if hum and hum.Parent then
+			hum:SetStateEnabled(Enum.HumanoidStateType.Climbing, false)
+			hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+			hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+		end
+		for _, p in ipairs(movePerfCache.ncParts) do
+			if p and p.Parent then
+				if origCollide[p] == nil then origCollide[p] = p.CanCollide end
+				if p.CanCollide then p.CanCollide = false end
+			end
+		end
+	else
+		local hum = (movePerfCache.ncChar == char and movePerfCache.ncHum) or char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Parent then
+			hum:SetStateEnabled(Enum.HumanoidStateType.Climbing, true)
+			hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
+			hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, true)
+		end
+		for p, wasCollide in pairs(origCollide) do
+			if p and p.Parent then
+				p.CanCollide = wasCollide
+			end
+		end
+		table.clear(origCollide)
+	end
+end
+
+local function restoreCorruptedCollisions(char)
+	if not char or isAnyNoclipActive() then return end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local isFalling = hum and (hum:GetState() == Enum.HumanoidStateType.FallingDown or hum:GetState() == Enum.HumanoidStateType.Ragdoll)
+	local fixedAny = false
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("BasePart") and d.CanCollide then
+			local bad = (d.CollisionGroup == "Nothing")
+				or (d:FindFirstAncestor("Manhattan Equipment") ~= nil)
+				or (d:FindFirstAncestor("InventoryWearables") ~= nil)
+				or (d:FindFirstAncestor("RagdollColliders") ~= nil)
+				or (d.Name == "PunchTrail")
+				or (not isFalling and d.Parent == char and (d.Name == "Left Arm" or d.Name == "Right Arm" or d.Name == "Left Leg" or d.Name == "Right Leg"))
+			if bad then
+				d.CanCollide = false
+				fixedAny = true
+			end
 		end
 	end
-	if not disableCollide then table.clear(origCollide) end
+	if fixedAny and hum and isFalling then
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		if hrp then
+			local _, yaw = hrp.CFrame:ToEulerAnglesYXZ()
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.CFrame = CFrame.new(hrp.Position + Vector3.new(0, 1.5, 0)) * CFrame.Angles(0, yaw, 0)
+		end
+		pcall(function() hum:ChangeState(Enum.HumanoidStateType.GettingUp) end)
+	end
 end
+task.defer(function()
+	if LocalPlayer.Character then
+		restoreCorruptedCollisions(LocalPlayer.Character)
+	end
+end)
 
 local function toggleNoclip(state)
 	noclipEnabled = state
@@ -5486,6 +5536,8 @@ end)()
 	local HttpService = game:GetService("HttpService")
 	local autoCloakEnabled = false
 	local lastCloakUseAt = 0
+	local cloakBlockedBodyEquip = nil
+	local cloakSlotWarned = false
 
 	local hideWaitingEnabled = false
 	local currentlyHiding = false
@@ -5494,16 +5546,86 @@ end)()
 	local HIDE_FLOOR_Y = -85.5
 	local HIDE_ROOF_Y = -70.0
 
-	local function isCloakCurrentlyWorn(char)
+	local function getBodyEquipmentValue()
+		local data = LocalPlayer:FindFirstChild("Data")
+		local stats = data and data:FindFirstChild("Stats")
+		local be = stats and stats:FindFirstChild("BodyEquipment")
+		if be and be:IsA("ValueBase") and type(be.Value) == "string" then
+			return be.Value
+		end
+		return ""
+	end
+
+	local function getCloakStatus(char)
+		local rawBe = getBodyEquipmentValue()
+		local worn = false
+		local accSlotsFull = false
+
 		local iw = char and char:FindFirstChild("InventoryWearables")
-		if not iw then return false end
-		for _, child in ipairs(iw:GetChildren()) do
-			if child:GetAttribute("InventoryItemName") == "Cloak" or child.Name == "Cloak" then
-				return true
+		if iw then
+			for _, child in ipairs(iw:GetChildren()) do
+				if child:GetAttribute("InventoryItemName") == "Cloak" or child.Name == "Cloak" then
+					worn = true
+					break
+				end
+			end
+			if not worn and iw:FindFirstChild("Cloak", true) ~= nil then
+				worn = true
 			end
 		end
-		return iw:FindFirstChild("Cloak", true) ~= nil
+
+		if rawBe ~= "" then
+			local ok, decoded = pcall(HttpService.JSONDecode, HttpService, rawBe)
+			if ok and type(decoded) == "table" then
+				local accFilled = 0
+				for k, v in pairs(decoded) do
+					if type(v) == "table" then
+						if v.Name == "Cloak" or v.BaseItem == "Cloak" then
+							worn = true
+						end
+						if type(k) == "string" and k:match("^Accessory%d+$") and (v.ID or v.Name) then
+							accFilled += 1
+						end
+					end
+				end
+				if not worn and accFilled >= 4 then
+					accSlotsFull = true
+				end
+			end
+		end
+
+		return worn, accSlotsFull, rawBe
 	end
+
+	local function alertTextContainsReplaceAccessory(root)
+		local joined = {}
+		for _, d in ipairs(root:GetDescendants()) do
+			if d:IsA("TextLabel") and d.Text ~= "" then
+				table.insert(joined, string.lower(d.Text))
+			end
+		end
+		local txt = table.concat(joined, " ")
+		return txt:find("accessory", 1, true) ~= nil and txt:find("replace", 1, true) ~= nil
+	end
+
+	-- If the server ever rejects a Cloak equip with "Choose an accessory slot to replace.",
+	-- pause retries until BodyEquipment changes (e.g. player frees a slot).
+	task.spawn(function()
+		local alertAlt = PlayerGui:FindFirstChild("AlertAlt") or PlayerGui:WaitForChild("AlertAlt", 10)
+		local holder = alertAlt and (alertAlt:FindFirstChild("Holder") or alertAlt:WaitForChild("Holder", 10))
+		if not holder then return end
+		holder.ChildAdded:Connect(function(child)
+			if not isInstanceAlive() or not autoCloakEnabled then return end
+			if (os.clock() - lastCloakUseAt) > 3.0 then return end
+			task.defer(function()
+				task.wait(0.08)
+				if not isInstanceAlive() or not child or not child.Parent then return end
+				if alertTextContainsReplaceAccessory(child) then
+					cloakBlockedBodyEquip = getBodyEquipmentValue()
+				end
+			end)
+		end)
+	end)
 
 	local function searchCloakInJsonList(raw)
 		if type(raw) ~= "string" or raw == "" then return nil end
@@ -5602,6 +5724,8 @@ end)()
 		autoCloakEnabled = (state == true)
 		if not autoCloakEnabled then return end
 		lastCloakUseAt = 0
+		cloakBlockedBodyEquip = nil
+		cloakSlotWarned = false
 	end
 	appMod.isAutoCloakEnabled = function() return autoCloakEnabled == true end
 
@@ -5635,7 +5759,20 @@ end)()
 				if char and hrp and hum and hum.Health > 0
 					and not char:GetAttribute("CombatLifeEnded")
 					and not char:GetAttribute("Rewind") then
-					if not isCloakCurrentlyWorn(char) then
+					local worn, accSlotsFull, rawBe = getCloakStatus(char)
+					if cloakBlockedBodyEquip ~= nil and rawBe ~= cloakBlockedBodyEquip then
+						cloakBlockedBodyEquip = nil
+						cloakSlotWarned = false
+					end
+					if worn then
+						cloakSlotWarned = false
+					elseif accSlotsFull or cloakBlockedBodyEquip ~= nil then
+						if not cloakSlotWarned then
+							cloakSlotWarned = true
+							warn("[AutoCloak] Paused: all accessory slots are full (replace/unequip an accessory slot to equip Cloak).")
+						end
+					else
+						cloakSlotWarned = false
 						local now = os.clock()
 						if (now - lastCloakUseAt) >= 2.4 then
 							lastCloakUseAt = now
@@ -8000,9 +8137,13 @@ local function releaseCharacterLockState(st)
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if hrp and not autoCollectState.busyBarge then
+		local _, yaw = hrp.CFrame:ToEulerAnglesYXZ()
+		local safeY = hrp.Position.Y
 		if st.usedNoclipLatch and st.lastTargetY then
-			local safeY = math.max(hrp.Position.Y, st.lastTargetY + 2.5)
-			hrp.CFrame = CFrame.new(hrp.Position.X, safeY, hrp.Position.Z)
+			safeY = math.max(safeY, st.lastTargetY + 2.5)
+		end
+		if st.usedNoclipLatch or hrp.CFrame.UpVector.Y < 0.7 then
+			hrp.CFrame = CFrame.new(hrp.Position.X, safeY, hrp.Position.Z) * CFrame.Angles(0, yaw, 0)
 		end
 		hrp.Anchored = false
 		hrp.AssemblyLinearVelocity = Vector3.zero
@@ -8017,6 +8158,11 @@ local function releaseCharacterLockState(st)
 	st.m1ComboCount = 0
 	if hum then
 		hum.AutoRotate = true
+		hum.PlatformStand = false
+		local curSt = hum:GetState()
+		if curSt == Enum.HumanoidStateType.FallingDown or curSt == Enum.HumanoidStateType.Ragdoll then
+			pcall(function() hum:ChangeState(Enum.HumanoidStateType.GettingUp) end)
+		end
 	end
 	local ctrl, u69 = getPlayerController()
 	if ctrl then
