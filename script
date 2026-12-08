@@ -817,14 +817,11 @@ local function stroke(parent, color, thickness, transparency)
 end
 
 local function getDisplayName(item, tabName)
-	if tabName == "Turkeys" then
-		local numId = item.Name:match("_(%d+)$")
-		local variant = item:GetAttribute("TurkeyVariant")
-		local base = numId and ("Turkey #" .. numId) or item.Name
-		if type(variant) == "string" and variant ~= "" and variant ~= "Normal" then
-			return base .. " [" .. variant .. "]"
+	if tabName == "Events" then
+		if appMod.getEventDisplayName then
+			return appMod.getEventDisplayName(item)
 		end
-		return base
+		return item.Name
 	end
 	if tabName == "Cases" or tabName == "Teleports" or tabName == "Scrap Barges" then
 		return item.Name
@@ -893,11 +890,9 @@ local function collectEntries(container, tabName)
 		return entries
 	end
 
-	if tabName == "Turkeys" then
-		for _, child in container:GetChildren() do
-			if (child:IsA("Model") or child:IsA("BasePart")) and string.lower(child.Name):match("^turkey_%d+") then
-				table.insert(entries, child)
-			end
+	if tabName == "Events" then
+		if appMod.collectEventEntries then
+			return appMod.collectEventEntries(container)
 		end
 		return entries
 	end
@@ -2643,7 +2638,8 @@ end)()
 			if fc ~= nil then LightingService.FogColor = fc end
 			local zSaved = mbr:GetAttribute("ZoomSaved")
 			local zApp = mbr:GetAttribute("ZoomApplied")
-			if zSaved and (not zApp or math.abs(LocalPlayer.CameraMaxZoomDistance - zApp) < 0.1) then
+			if zSaved and not (appMod.isUnlockZoomEnabled and appMod.isUnlockZoomEnabled())
+				and (not zApp or math.abs(LocalPlayer.CameraMaxZoomDistance - zApp) < 0.1) then
 				LocalPlayer.CameraMaxZoomDistance = zSaved
 			end
 			for _, child in ipairs(mbr:GetChildren()) do
@@ -2777,6 +2773,66 @@ end)()
 
 	appMod.isRemoveManhattanBlindEnabled = function()
 		return noManhattanBlindOn == true
+	end
+end)()
+
+;(function()
+	local unlockZoomOn = false
+	local origMinZoom = nil
+	local origMaxZoom = nil
+	local zoomConns = {}
+	local applyingZoom = false
+	local UNLOCK_MIN_ZOOM = 0.5
+	local UNLOCK_MAX_ZOOM = 100000
+
+	local function disconnectZoomConns()
+		for _, c in ipairs(zoomConns) do
+			pcall(function() c:Disconnect() end)
+		end
+		table.clear(zoomConns)
+	end
+
+	local function enforceZoom()
+		if not unlockZoomOn or not isInstanceAlive() or applyingZoom then return end
+		applyingZoom = true
+		if LocalPlayer.CameraMinZoomDistance ~= UNLOCK_MIN_ZOOM then
+			LocalPlayer.CameraMinZoomDistance = UNLOCK_MIN_ZOOM
+		end
+		if LocalPlayer.CameraMaxZoomDistance ~= UNLOCK_MAX_ZOOM then
+			LocalPlayer.CameraMaxZoomDistance = UNLOCK_MAX_ZOOM
+		end
+		applyingZoom = false
+	end
+
+	appMod.toggleUnlockZoom = function(state)
+		unlockZoomOn = (state == true)
+		disconnectZoomConns()
+		if unlockZoomOn then
+			local curMin = LocalPlayer.CameraMinZoomDistance
+			origMinZoom = (curMin <= 10) and curMin or 0.5
+			origMaxZoom = math.max(LocalPlayer.CameraMaxZoomDistance, 128)
+			if origMaxZoom >= UNLOCK_MAX_ZOOM then origMaxZoom = 400 end
+			enforceZoom()
+			table.insert(zoomConns, LocalPlayer:GetPropertyChangedSignal("CameraMinZoomDistance"):Connect(enforceZoom))
+			table.insert(zoomConns, LocalPlayer:GetPropertyChangedSignal("CameraMaxZoomDistance"):Connect(enforceZoom))
+			table.insert(zoomConns, LocalPlayer.CharacterAdded:Connect(function()
+				task.defer(enforceZoom)
+				task.delay(0.3, enforceZoom)
+			end))
+		else
+			if origMinZoom ~= nil then
+				LocalPlayer.CameraMinZoomDistance = origMinZoom
+			end
+			if origMaxZoom ~= nil then
+				LocalPlayer.CameraMaxZoomDistance = origMaxZoom
+			end
+			origMinZoom = nil
+			origMaxZoom = nil
+		end
+	end
+
+	appMod.isUnlockZoomEnabled = function()
+		return unlockZoomOn == true
 	end
 end)()
 
@@ -4712,8 +4768,8 @@ tabs = {
 		getContainer = function() return scrapBeaconFolder end, },
 	{ name = "World Events", emptyText = "No world event drops found.", autoHighlight = false, notify = true,
 		getContainer = function() local g = workspace:FindFirstChild("Game"); return g and g:FindFirstChild("WorldEventDrops") end, },
-	{ name = "Turkeys", emptyText = "No turkeys spawned.", autoHighlight = false, hasAutoHighlightToggle = true, isTurkeyTab = true, notify = true,
-		getContainer = function() local g = workspace:FindFirstChild("Game"); return g and g:FindFirstChild("Players") end, },
+	{ name = "Events", emptyText = "No seasonal events active.", autoHighlight = false, hasAutoHighlightToggle = true, isEventsTab = true, notify = true,
+		getContainer = function() return appMod.getEventContainer and appMod.getEventContainer() or nil end, },
 	{ name = "Raids", isRaids = true, isCustom = true, },
 	{ name = "Auto Farm", isAutoFarm = true, isCustom = true, },
 	{ name = "Notifications", isNotifications = true, isCustom = true, },
@@ -4845,32 +4901,40 @@ appMod.buildTabBody = function(tab, parentFrame)
 	end
 
 	local topContentY = 46
-	if tab.isTurkeyTab then
+	if tab.isEventsTab then
+		local eventNames = (appMod.getEventOptions and appMod.getEventOptions()) or { "None (No Active Event)" }
+		tab.eventDrop = buildDropdown(body, "Seasonal Event", eventNames, 1, 42, function(_, opt)
+			if appMod.selectEventByName then
+				appMod.selectEventByName(opt)
+			end
+			if tab.rebuild then tab.rebuild() end
+		end)
+
 		local farmBtn = Instance.new("TextButton")
-		farmBtn.Text = "Start Turkey Farm"
+		farmBtn.Text = "No Event Farm Selected"
 		farmBtn.Font = Enum.Font.GothamBold
 		farmBtn.TextSize = 12
-		farmBtn.TextColor3 = C_TEXT
-		farmBtn.BackgroundColor3 = C_ACCENT
+		farmBtn.TextColor3 = C_SUB
+		farmBtn.BackgroundColor3 = C_ROW_HOT
 		farmBtn.BorderSizePixel = 0
-		farmBtn.Position = UDim2.fromOffset(PAGE_PAD_X, 42)
+		farmBtn.Position = UDim2.fromOffset(PAGE_PAD_X, 98)
 		farmBtn.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 28)
 		farmBtn.Parent = body
 		corner(farmBtn, 6)
-		tab.turkeyFarmBtn = farmBtn
+		tab.eventFarmBtn = farmBtn
 
 		farmBtn.MouseButton1Click:Connect(function()
-			if appMod.toggleTurkeyFarm then
-				appMod.toggleTurkeyFarm()
+			if appMod.toggleEventFarm then
+				appMod.toggleEventFarm()
 			end
 		end)
 
-		tab.turkeyOffsetSlider = buildSlider(body, "Below Latch Offset (studs)", 1.5, 12.0, 5.7, 74, false, function(val)
-			if appMod.setTurkeyLatchDistance then
-				appMod.setTurkeyLatchDistance(val)
+		tab.eventOffsetSlider = buildSlider(body, "Latch Offset (studs)", 1.5, 12.0, 5.7, 130, false, function(val)
+			if appMod.setEventLatchDistance then
+				appMod.setEventLatchDistance(val)
 			end
 		end)
-		topContentY = 130
+		topContentY = 186
 	end
 
 	local search = Instance.new("TextBox")
@@ -4959,7 +5023,7 @@ appMod.buildMiscBody = function(tab, parentFrame)
 
 	local miscSpacer = Instance.new("Frame")
 	miscSpacer.BackgroundTransparency = 1
-	miscSpacer.Position = UDim2.fromOffset(0, 500)
+	miscSpacer.Position = UDim2.fromOffset(0, 536)
 	miscSpacer.Size = UDim2.new(1, 0, 0, 14)
 	miscSpacer.Parent = body
 
@@ -4999,34 +5063,38 @@ appMod.buildMiscBody = function(tab, parentFrame)
 	end, true)
 	if appMod.toggleRemoveManhattanBlind then appMod.toggleRemoveManhattanBlind(true) end
 
+	configControls.unlockZoom = buildToggle(body, "Unlock Zoom (All the Way In/Out)", 214, false, function(state)
+		if appMod.toggleUnlockZoom then appMod.toggleUnlockZoom(state) end
+	end, true)
+
 	local lblMove = Instance.new("TextLabel")
 	lblMove.Text = "Movement"
 	lblMove.Font = Enum.Font.GothamBold
 	lblMove.TextSize = 11
 	lblMove.TextColor3 = C_ACCENT_SOFT
 	lblMove.BackgroundTransparency = 1
-	lblMove.Position = UDim2.fromOffset(PAGE_PAD_X, 222)
+	lblMove.Position = UDim2.fromOffset(PAGE_PAD_X, 258)
 	lblMove.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 18)
 	lblMove.TextXAlignment = Enum.TextXAlignment.Left
 	lblMove.Parent = body
 
-	configControls.fly = buildToggle(body, "Fly (WASD + Space/Shift)", 244, false, function(state)
+	configControls.fly = buildToggle(body, "Fly (WASD + Space/Shift)", 280, false, function(state)
 		if appMod.move and appMod.move.toggleFly then appMod.move.toggleFly(state) end
 	end, true)
 
-	configControls.flySpeed = buildSlider(body, "Fly Speed", 10, 500, 50, 282, true, function(val)
+	configControls.flySpeed = buildSlider(body, "Fly Speed", 10, 500, 50, 318, true, function(val)
 		if appMod.move then appMod.move.flySpeed = val end
 	end)
 
-	configControls.noclip = buildToggle(body, "Noclip", 340, false, function(state)
+	configControls.noclip = buildToggle(body, "Noclip", 376, false, function(state)
 		if appMod.move and appMod.move.toggleNoclip then appMod.move.toggleNoclip(state) end
 	end, true)
 
-	configControls.walkspeed = buildToggle(body, "Walkspeed", 376, false, function(state)
+	configControls.walkspeed = buildToggle(body, "Walkspeed", 412, false, function(state)
 		if appMod.move and appMod.move.toggleWalkspeed then appMod.move.toggleWalkspeed(state) end
 	end, true)
 
-	configControls.wsSpeed = buildSlider(body, "Walkspeed Value", 16, 300, 16, 414, true, function(val)
+	configControls.wsSpeed = buildSlider(body, "Walkspeed Value", 16, 300, 16, 450, true, function(val)
 		if appMod.move then appMod.move.wsSpeed = val end
 	end)
 
@@ -8878,10 +8946,24 @@ end
 end)()
 
 --=====================================================================
--- Turkey Event Auto-Farm (Latch Strictly From Below)
+-- Seasonal Events Registry & Multi-Event Auto-Farm
+-- Add future seasonal events to EVENT_DEFS:
+--   {
+--     id = "winter_event",
+--     name = "Winter Event",
+--     latchMode = "Below (Face Up)",
+--     supportsFarm = true,
+--     getContainer = function() ... end,
+--     match = function(inst) return ... end,
+--     getDisplayName = function(inst) return inst.Name end,
+--   }
 --=====================================================================
 ;(function()
-	local turkeyFarmState = {
+	local EVENT_DEFS = {}
+
+	local NONE_LABEL = "None (No Active Event)"
+	local eventsState = {
+		selectedId = nil,
 		running = false,
 		autoLight = true,
 		autoHeavy = true,
@@ -8908,26 +8990,196 @@ end)()
 		completedCount = 0,
 	}
 
-	local function getTurkeyTab()
+	local function getEventsTab()
 		for _, t in ipairs(tabs) do
-			if t.isTurkeyTab then return t end
+			if t.isEventsTab then return t end
 		end
 		return nil
 	end
 
-	local function setTurkeyStatus(txt, col)
-		local t = getTurkeyTab()
+	local function getSelectedEventDef()
+		if not eventsState.selectedId then return nil end
+		for _, def in ipairs(EVENT_DEFS) do
+			if def.id == eventsState.selectedId then return def end
+		end
+		return nil
+	end
+
+	local function setEventStatus(txt, col)
+		local t = getEventsTab()
 		if not t or not t.status then return end
 		if t.status.Text ~= txt then t.status.Text = txt end
 		local c = col or C_SUB
 		if t.status.TextColor3 ~= c then t.status.TextColor3 = c end
 	end
 
-	local function pickActiveTurkeyTarget()
-		if not appMod.combat then return nil end
-		local gameFolder = workspace:FindFirstChild("Game")
-		local pl = gameFolder and gameFolder:FindFirstChild("Players")
-		if not pl then return nil end
+	local function syncEventButtonUI()
+		local t = getEventsTab()
+		if not t or not t.eventFarmBtn then return end
+		local def = getSelectedEventDef()
+		if not def or not def.supportsFarm then
+			t.eventFarmBtn.Text = "No Event Farm Selected"
+			t.eventFarmBtn.BackgroundColor3 = C_ROW_HOT
+			t.eventFarmBtn.TextColor3 = C_SUB
+		elseif eventsState.running then
+			t.eventFarmBtn.Text = "Stop " .. def.name .. " Farm"
+			t.eventFarmBtn.BackgroundColor3 = C_ERR
+			t.eventFarmBtn.TextColor3 = C_TEXT
+		else
+			t.eventFarmBtn.Text = "Start " .. def.name .. " Farm"
+			t.eventFarmBtn.BackgroundColor3 = C_ACCENT
+			t.eventFarmBtn.TextColor3 = C_TEXT
+		end
+	end
+
+	local function setEventFarmRunning(shouldRun)
+		local def = getSelectedEventDef()
+		if not def or not def.supportsFarm then
+			shouldRun = false
+		else
+			shouldRun = (shouldRun == true)
+		end
+		if shouldRun == eventsState.running then
+			syncEventButtonUI()
+			return
+		end
+		eventsState.running = shouldRun
+		syncEventButtonUI()
+
+		if shouldRun then
+			eventsState.m1ComboCount = 0
+			setEventStatus("Status: Looking for " .. def.name .. " targets...", C_WARN)
+		else
+			eventsState.activeTarget = nil
+			if appMod.combat and appMod.combat.releaseLock then
+				appMod.combat.releaseLock(eventsState)
+			end
+			if def and def.supportsFarm then
+				setEventStatus("Status: Stopped | Clears: " .. tostring(eventsState.completedCount), C_SUB)
+			else
+				setEventStatus("", C_SUB)
+			end
+		end
+	end
+
+	appMod.getEventOptions = function()
+		if #EVENT_DEFS == 0 then
+			return { NONE_LABEL }
+		end
+		local opts = { NONE_LABEL }
+		for _, def in ipairs(EVENT_DEFS) do
+			table.insert(opts, def.name)
+		end
+		return opts
+	end
+
+	appMod.selectEventByName = function(name)
+		if eventsState.running then
+			setEventFarmRunning(false)
+		end
+		local chosen = nil
+		for _, def in ipairs(EVENT_DEFS) do
+			if def.name == name or def.id == name then
+				chosen = def
+				break
+			end
+		end
+		eventsState.selectedId = chosen and chosen.id or nil
+		eventsState.completedCount = 0
+		if chosen and chosen.latchMode then
+			eventsState.latchMode = chosen.latchMode
+		end
+		syncEventButtonUI()
+	end
+
+	appMod.getEventContainer = function()
+		local def = getSelectedEventDef()
+		if def and type(def.getContainer) == "function" then
+			return def.getContainer()
+		end
+		return nil
+	end
+
+	appMod.isEventEntityMatch = function(inst)
+		local def = getSelectedEventDef()
+		if def and type(def.match) == "function" then
+			return def.match(inst) == true
+		end
+		return false
+	end
+
+	appMod.collectEventEntries = function(container)
+		local out = {}
+		local def = getSelectedEventDef()
+		if not container or not def or type(def.match) ~= "function" then
+			return out
+		end
+		for _, child in ipairs(container:GetChildren()) do
+			if def.match(child) then
+				table.insert(out, child)
+			end
+		end
+		return out
+	end
+
+	appMod.getEventDisplayName = function(item)
+		local def = getSelectedEventDef()
+		if def and type(def.getDisplayName) == "function" then
+			return def.getDisplayName(item)
+		end
+		return item.Name
+	end
+
+	appMod.isEventFarmRunning = function() return eventsState.running == true end
+	appMod.setEventFarmRunning = setEventFarmRunning
+	appMod.toggleEventFarm = function()
+		local def = getSelectedEventDef()
+		if not def or not def.supportsFarm then
+			setEventStatus("Select an active seasonal event first.", C_SUB)
+			return
+		end
+		setEventFarmRunning(not eventsState.running)
+	end
+	appMod.setEventLatchDistance = function(val)
+		eventsState.latchDistance = math.clamp(tonumber(val) or 5.7, 1.5, 12.0)
+	end
+	appMod.serializeEventsConfig = function()
+		local t = getEventsTab()
+		return {
+			selectedEvent = eventsState.selectedId or NONE_LABEL,
+			farmRunning   = eventsState.running == true,
+			latchDistance = (t and t.eventOffsetSlider and t.eventOffsetSlider.getValue()) or eventsState.latchDistance,
+		}
+	end
+	appMod.applyEventsConfig = function(cfg)
+		if type(cfg) ~= "table" then return end
+		local t = getEventsTab()
+		if cfg.selectedEvent ~= nil then
+			appMod.selectEventByName(cfg.selectedEvent)
+			if t and t.eventDrop and t.eventDrop.setValue then
+				local def = getSelectedEventDef()
+				t.eventDrop.setValue(def and def.name or NONE_LABEL, false)
+			end
+		end
+		if cfg.latchDistance ~= nil then
+			if t and t.eventOffsetSlider then
+				t.eventOffsetSlider.setValue(cfg.latchDistance)
+			else
+				appMod.setEventLatchDistance(cfg.latchDistance)
+			end
+		end
+		if cfg.farmRunning ~= nil then
+			setEventFarmRunning(cfg.farmRunning == true)
+		end
+		if t and t.rebuild then t.rebuild() end
+	end
+
+	local function pickActiveEventTarget(def)
+		if not appMod.combat or not def or type(def.getContainer) ~= "function" or type(def.match) ~= "function" then
+			return nil
+		end
+		local container = def.getContainer()
+		if not container then return nil end
 
 		local char = LocalPlayer.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -8936,8 +9188,8 @@ end)()
 		local bestModel, bestHrp, bestHum = nil, nil, nil
 		local bestPriority, bestDist = -1, math.huge
 
-		for _, ch in ipairs(pl:GetChildren()) do
-			if (ch:IsA("Model") or ch:IsA("BasePart")) and string.lower(ch.Name):match("^turkey_%d+") then
+		for _, ch in ipairs(container:GetChildren()) do
+			if def.match(ch) then
 				local tHrp, tHum = appMod.combat.isModelAlive(ch)
 				if tHrp and tHum then
 					local prio = (ch:GetAttribute("PassedOut") == true) and 0 or 1
@@ -8956,61 +9208,12 @@ end)()
 		return bestModel, bestHrp, bestHum
 	end
 
-	local function setTurkeyFarmRunning(shouldRun)
-		shouldRun = (shouldRun == true)
-		if shouldRun == turkeyFarmState.running then return end
-		turkeyFarmState.running = shouldRun
-
-		local t = getTurkeyTab()
-		if t and t.turkeyFarmBtn then
-			t.turkeyFarmBtn.Text = shouldRun and "Stop Turkey Farm" or "Start Turkey Farm"
-			t.turkeyFarmBtn.BackgroundColor3 = shouldRun and C_ERR or C_ACCENT
-		end
-
-		if shouldRun then
-			turkeyFarmState.m1ComboCount = 0
-			setTurkeyStatus("Status: Looking for turkeys...", C_WARN)
-		else
-			turkeyFarmState.activeTarget = nil
-			if appMod.combat and appMod.combat.releaseLock then
-				appMod.combat.releaseLock(turkeyFarmState)
-			end
-			setTurkeyStatus("Status: Stopped | Clears: " .. tostring(turkeyFarmState.completedCount), C_SUB)
-		end
-	end
-
-	appMod.isTurkeyFarmRunning = function() return turkeyFarmState.running == true end
-	appMod.setTurkeyFarmRunning = setTurkeyFarmRunning
-	appMod.toggleTurkeyFarm = function() setTurkeyFarmRunning(not turkeyFarmState.running) end
-	appMod.setTurkeyLatchDistance = function(val)
-		turkeyFarmState.latchDistance = math.clamp(tonumber(val) or 5.7, 1.5, 12.0)
-	end
-	appMod.serializeTurkeyConfig = function()
-		local t = getTurkeyTab()
-		return {
-			farmRunning   = turkeyFarmState.running == true,
-			latchDistance = (t and t.turkeyOffsetSlider and t.turkeyOffsetSlider.getValue()) or turkeyFarmState.latchDistance,
-		}
-	end
-	appMod.applyTurkeyConfig = function(cfg)
-		if type(cfg) ~= "table" then return end
-		local t = getTurkeyTab()
-		if cfg.latchDistance ~= nil then
-			if t and t.turkeyOffsetSlider then
-				t.turkeyOffsetSlider.setValue(cfg.latchDistance)
-			else
-				appMod.setTurkeyLatchDistance(cfg.latchDistance)
-			end
-		end
-		if cfg.farmRunning ~= nil then
-			setTurkeyFarmRunning(cfg.farmRunning == true)
-		end
-	end
-
 	RunService.Heartbeat:Connect(function()
 		if not isInstanceAlive() then return end
-		if not turkeyFarmState.running then return end
+		if not eventsState.running then return end
 		if not appMod.combat then return end
+		local def = getSelectedEventDef()
+		if not def or not def.supportsFarm then return end
 
 		local char = LocalPlayer.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -9018,11 +9221,11 @@ end)()
 		if not char or not hrp or not hum or hum.Health <= 0 then return end
 		if appMod.combat.isStandSummoned and not appMod.combat.isStandSummoned(char) then return end
 
-		local targetModel, tHrp, tHum = pickActiveTurkeyTarget()
+		local targetModel, tHrp, tHum = pickActiveEventTarget(def)
 		if not targetModel or not tHrp or not tHum then return end
 
-		turkeyFarmState.latchMode = "Below (Face Up)"
-		appMod.combat.applyLatch(turkeyFarmState, char, hrp, tHrp.CFrame)
+		eventsState.latchMode = def.latchMode or "Below (Face Up)"
+		appMod.combat.applyLatch(eventsState, char, hrp, tHrp.CFrame)
 	end)
 
 	task.spawn(function()
@@ -9039,19 +9242,21 @@ end)()
 			if prevModel and prevModel.Parent then
 				local pHum = prevModel:FindFirstChildOfClass("Humanoid")
 				if pHum and pHum.Health <= 0 then
-					turkeyFarmState.completedCount += 1
-					turkeyFarmState.activeTarget = nil
+					eventsState.completedCount += 1
+					eventsState.activeTarget = nil
 					prevModel = nil
-					appMod.combat.releaseLock(turkeyFarmState)
+					appMod.combat.releaseLock(eventsState)
 				end
 			elseif prevModel and not prevModel.Parent then
-				turkeyFarmState.completedCount += 1
-				turkeyFarmState.activeTarget = nil
+				eventsState.completedCount += 1
+				eventsState.activeTarget = nil
 				prevModel = nil
-				appMod.combat.releaseLock(turkeyFarmState)
+				appMod.combat.releaseLock(eventsState)
 			end
 
-			if not turkeyFarmState.running then
+			local def = getSelectedEventDef()
+			if not eventsState.running or not def or not def.supportsFarm then
+				if eventsState.running then setEventFarmRunning(false) end
 				waitDur = 0.35
 				continue
 			end
@@ -9060,54 +9265,54 @@ end)()
 			local hrp = char and char:FindFirstChild("HumanoidRootPart")
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			if not char or not hrp or not hum or hum.Health <= 0 then
-				appMod.combat.releaseLock(turkeyFarmState)
-				setTurkeyStatus("Status: Waiting for character...", C_WARN)
+				appMod.combat.releaseLock(eventsState)
+				setEventStatus("Status: Waiting for character...", C_WARN)
 				continue
 			end
 
-			local targetModel, tHrp, tHum = pickActiveTurkeyTarget()
+			local targetModel, tHrp, tHum = pickActiveEventTarget(def)
 			if not targetModel or not tHrp or not tHum then
-				if turkeyFarmState.activeTarget ~= nil then
-					turkeyFarmState.activeTarget = nil
-					appMod.combat.releaseLock(turkeyFarmState)
+				if eventsState.activeTarget ~= nil then
+					eventsState.activeTarget = nil
+					appMod.combat.releaseLock(eventsState)
 				end
-				setTurkeyStatus("Status: Waiting for turkeys... | Clears: " .. tostring(turkeyFarmState.completedCount), C_SUB)
+				setEventStatus("Status: Waiting for " .. def.name .. "... | Clears: " .. tostring(eventsState.completedCount), C_SUB)
 				continue
 			end
 
 			if appMod.combat.getEquippedStand and appMod.combat.isStandSummoned and appMod.combat.ensureStandSummon then
 				if appMod.combat.getEquippedStand() ~= "" and not appMod.combat.isStandSummoned(char) then
-					appMod.combat.releaseLock(turkeyFarmState)
-					setTurkeyStatus("Status: Summoning Stand...", C_WARN)
+					appMod.combat.releaseLock(eventsState)
+					setEventStatus("Status: Summoning Stand...", C_WARN)
 					appMod.combat.ensureStandSummon(char, hrp)
 					continue
 				end
 			end
 
 			prevModel = targetModel
-			if turkeyFarmState.activeTarget ~= targetModel then
-				turkeyFarmState.activeTarget = targetModel
-				turkeyFarmState.m1ComboCount = 0
+			if eventsState.activeTarget ~= targetModel then
+				eventsState.activeTarget = targetModel
+				eventsState.m1ComboCount = 0
 			end
 
 			local dist = (hrp.Position - tHrp.Position).Magnitude
-			if dist > (turkeyFarmState.latchDistance + 12) then
-				turkeyFarmState.latchMode = "Below (Face Up)"
-				appMod.combat.applyLatch(turkeyFarmState, char, hrp, tHrp.CFrame)
+			if dist > (eventsState.latchDistance + 12) then
+				eventsState.latchMode = def.latchMode or "Below (Face Up)"
+				appMod.combat.applyLatch(eventsState, char, hrp, tHrp.CFrame)
 			end
 
 			waitDur = 0.03
 			local hpCur = math.floor(tHum.Health + 0.5)
 			local hpMax = math.max(1, math.floor(tHum.MaxHealth + 0.5))
-			setTurkeyStatus(string.format("Fighting %s | HP: %d/%d | Clears: %d",
-				getDisplayName(targetModel, "Turkeys"), hpCur, hpMax, turkeyFarmState.completedCount), C_OK)
+			setEventStatus(string.format("Fighting %s | HP: %d/%d | Clears: %d",
+				appMod.getEventDisplayName(targetModel), hpCur, hpMax, eventsState.completedCount), C_OK)
 
-			appMod.combat.runComboStep(turkeyFarmState, char, hrp, targetModel, tHrp)
+			appMod.combat.runComboStep(eventsState, char, hrp, targetModel, tHrp)
 			if tHum.Health <= 0 then
-				turkeyFarmState.completedCount += 1
-				turkeyFarmState.activeTarget = nil
+				eventsState.completedCount += 1
+				eventsState.activeTarget = nil
 				prevModel = nil
-				appMod.combat.releaseLock(turkeyFarmState)
+				appMod.combat.releaseLock(eventsState)
 			end
 		end
 	end)
@@ -11235,6 +11440,8 @@ local function serializeCurrentConfig()
 			keepRespawnProtKey  = configControls.keepRespawnProt and configControls.keepRespawnProt.getKeybind() or nil,
 			noManhattanBlind    = configControls.noManhattanBlind and configControls.noManhattanBlind.getState() or false,
 			noManhattanBlindKey = configControls.noManhattanBlind and configControls.noManhattanBlind.getKeybind() or nil,
+			unlockZoom          = configControls.unlockZoom and configControls.unlockZoom.getState() or false,
+			unlockZoomKey       = configControls.unlockZoom and configControls.unlockZoom.getKeybind() or nil,
 			fly          = configControls.fly and configControls.fly.getState() or false,
 			flyKey       = configControls.fly and configControls.fly.getKeybind() or nil,
 			flySpeed     = configControls.flySpeed and configControls.flySpeed.getValue() or (appMod.move and appMod.move.flySpeed or 50),
@@ -11246,7 +11453,7 @@ local function serializeCurrentConfig()
 		},
 		bosses       = appMod.serializeBossConfig and appMod.serializeBossConfig() or nil,
 		eliminations = appMod.serializeElimConfig and appMod.serializeElimConfig() or nil,
-		turkeys      = appMod.serializeTurkeyConfig and appMod.serializeTurkeyConfig() or nil,
+		events       = appMod.serializeEventsConfig and appMod.serializeEventsConfig() or nil,
 		raids        = appMod.serializeRaidsConfig and appMod.serializeRaidsConfig() or nil,
 		priority     = appMod.farmPriority and { order = table.clone(appMod.farmPriority.order) } or nil,
 	}
@@ -11273,6 +11480,8 @@ local function applyConfigTable(cfg)
 		if configControls.keepRespawnProt and m.keepRespawnProtKey ~= nil then configControls.keepRespawnProt.setKeybind(m.keepRespawnProtKey) end
 		if configControls.noManhattanBlind and m.noManhattanBlind ~= nil then configControls.noManhattanBlind.setState(m.noManhattanBlind == true) end
 		if configControls.noManhattanBlind and m.noManhattanBlindKey ~= nil then configControls.noManhattanBlind.setKeybind(m.noManhattanBlindKey) end
+		if configControls.unlockZoom and m.unlockZoom ~= nil then configControls.unlockZoom.setState(m.unlockZoom == true) end
+		if configControls.unlockZoom and m.unlockZoomKey ~= nil then configControls.unlockZoom.setKeybind(m.unlockZoomKey) end
 		if configControls.fly and m.fly ~= nil then configControls.fly.setState(m.fly) end
 		if configControls.fly and m.flyKey ~= nil then configControls.fly.setKeybind(m.flyKey) end
 		if configControls.noclip and m.noclip ~= nil then configControls.noclip.setState(m.noclip) end
@@ -11289,8 +11498,8 @@ local function applyConfigTable(cfg)
 		appMod.applyElimConfig(cfg.eliminations)
 	end
 
-	if type(cfg.turkeys) == "table" and appMod.applyTurkeyConfig then
-		appMod.applyTurkeyConfig(cfg.turkeys)
+	if type(cfg.events) == "table" and appMod.applyEventsConfig then
+		appMod.applyEventsConfig(cfg.events)
 	end
 
 	if type(cfg.raids) == "table" and appMod.applyRaidsConfig then
@@ -12430,7 +12639,7 @@ local function createManager(tab)
 			if container then
 				local function queue(child)
 					if child and (child.Name == "SIM_Marker" or child.Name == "SIM_Highlight") then return end
-					if tab.name == "Turkeys" and (not child or not string.lower(child.Name):match("^turkey_%d+")) then
+					if tab.isEventsTab and (not child or not (appMod.isEventEntityMatch and appMod.isEventEntityMatch(child))) then
 						return
 					end
 					if state.rebuildQueued then return end
@@ -12444,7 +12653,7 @@ local function createManager(tab)
 						end
 					end)
 				end
-				if tab.name == "Turkeys" then
+				if tab.isEventsTab then
 					state.addedConn   = container.ChildAdded:Connect(queue)
 					state.removedConn = container.ChildRemoved:Connect(queue)
 				else
@@ -12587,13 +12796,13 @@ local function createManager(tab)
 		if shown == 0 then
 			tab.empty.Text    = (#entries == 0) and tab.emptyText or "No items match the filter."
 			tab.empty.Visible = true
-			if not (tab.isTurkeyTab and appMod.isTurkeyFarmRunning and appMod.isTurkeyFarmRunning()) then
+			if not (tab.isEventsTab and appMod.isEventFarmRunning and appMod.isEventFarmRunning()) then
 				tab.status.Text   = (#entries == 0) and "Waiting" or "Filter active"
 				tab.status.TextColor3 = C_SUB
 			end
 		else
 			tab.empty.Visible = false
-			if not (tab.isTurkeyTab and appMod.isTurkeyFarmRunning and appMod.isTurkeyFarmRunning()) then
+			if not (tab.isEventsTab and appMod.isEventFarmRunning and appMod.isEventFarmRunning()) then
 				tab.status.Text   = ""
 			end
 		end
@@ -12686,7 +12895,7 @@ updateCountLabel = function()
 		countLabel.Text = count .. " drops"
 		countLabel.Size = UDim2.fromOffset(65, 22)
 		countLabel.BackgroundColor3 = C_ACCENT
-	elseif activeTab.name == "Turkeys" then
+	elseif activeTab.name == "Events" then
 		countLabel.Text = count .. " active"
 		countLabel.Size = UDim2.fromOffset(68, 22)
 		countLabel.BackgroundColor3 = C_ACCENT
