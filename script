@@ -2610,6 +2610,177 @@ end
 end)()
 
 ;(function()
+	local noManhattanBlindOn = false
+	local LightingService = game:GetService("Lighting")
+	local fxGuardConns = {}
+
+	local function clearFxGuards()
+		for _, c in ipairs(fxGuardConns) do
+			pcall(function() c:Disconnect() end)
+		end
+		table.clear(fxGuardConns)
+	end
+
+	local function guardEffectOff(fx)
+		if not fx or not noManhattanBlindOn then return end
+		pcall(function() fx.Enabled = false end)
+		table.insert(fxGuardConns, fx:GetPropertyChangedSignal("Enabled"):Connect(function()
+			if noManhattanBlindOn and isInstanceAlive() and fx.Enabled then
+				fx.Enabled = false
+			end
+		end))
+	end
+
+	local function restoreManhattanVisuals()
+		local cam = workspace.CurrentCamera
+		local mbr = cam and cam:FindFirstChild("ManhattanBlindRestore")
+		if mbr then
+			local fs = mbr:GetAttribute("FogStart")
+			local fe = mbr:GetAttribute("FogEnd")
+			local fc = mbr:GetAttribute("FogColor")
+			if fs ~= nil then LightingService.FogStart = fs end
+			if fe ~= nil then LightingService.FogEnd = fe end
+			if fc ~= nil then LightingService.FogColor = fc end
+			local zSaved = mbr:GetAttribute("ZoomSaved")
+			local zApp = mbr:GetAttribute("ZoomApplied")
+			if zSaved and (not zApp or math.abs(LocalPlayer.CameraMaxZoomDistance - zApp) < 0.1) then
+				LocalPlayer.CameraMaxZoomDistance = zSaved
+			end
+			for _, child in ipairs(mbr:GetChildren()) do
+				child.Parent = LightingService
+			end
+			mbr:Destroy()
+		end
+		for _, name in ipairs({"ManhattanCataract", "ManhattanAirGlow"}) do
+			local fx = LightingService:FindFirstChild(name)
+			if fx then
+				guardEffectOff(fx)
+			end
+		end
+	end
+
+	local function patchManhattanConn(fn)
+		if type(fn) ~= "function" or typeof(debug) ~= "table" or type(debug.getupvalues) ~= "function" or type(debug.setupvalue) ~= "function" then
+			return false
+		end
+		local okUps, ups = pcall(debug.getupvalues, fn)
+		if not okUps or type(ups) ~= "table" then return false end
+
+		local isManhattan = false
+		for _, uv in pairs(ups) do
+			if typeof(uv) == "Instance" and uv.Name == "ManhattanCataract" then
+				isManhattan = true
+				break
+			end
+		end
+		if not isManhattan then return false end
+
+		local noop = function() end
+		for idx, uv in pairs(ups) do
+			if type(uv) == "function" then
+				local okCs, cs = pcall(debug.getconstants, uv)
+				if okCs and type(cs) == "table" then
+					local shouldNoop, isSetHelper = false, false
+					for _, c in pairs(cs) do
+						local s = tostring(c)
+						if s == "ManhattanBlindRestore" or s == "ZoomApplied" or s == "CameraMaxZoomDistance" or s == "NewLocalVisibilityMask" then
+							shouldNoop = true
+						elseif s == "abs" or s == "Color3" then
+							isSetHelper = true
+						end
+					end
+					if shouldNoop then
+						pcall(debug.setupvalue, fn, idx, noop)
+					elseif isSetHelper then
+						local origSet = uv
+						pcall(debug.setupvalue, fn, idx, function(obj, prop, val)
+							if obj == LightingService and (prop == "FogStart" or prop == "FogEnd" or prop == "FogColor") then
+								return
+							end
+							return origSet(obj, prop, val)
+						end)
+					end
+				end
+			elseif type(uv) == "table" and rawget(uv, "Sight") ~= nil and rawget(uv, "Hidden") ~= nil then
+				if uv.Added then
+					pcall(function() uv.Added:Disconnect() end)
+					uv.Added = nil
+				end
+				if uv.Mask and type(uv.Mask.Release) == "function" then
+					pcall(function() uv.Mask:Release() end)
+					uv.Mask = nil
+				end
+				table.clear(uv.Hidden)
+				uv.Folder = nil
+				uv.Air = 0
+				uv.Painted = 0
+				uv.Sight = 100000
+			elseif typeof(uv) == "Instance" and (uv.Name == "ManhattanCataract" or uv.Name == "ManhattanAirGlow") then
+				guardEffectOff(uv)
+			end
+		end
+		return true
+	end
+
+	local function applyManhattanPatchNow()
+		clearFxGuards()
+		if typeof(getconnections) == "function" then
+			local ok, conns = pcall(getconnections, RunService.RenderStepped)
+			if ok and type(conns) == "table" then
+				for _, c in ipairs(conns) do
+					if c.Function then
+						local okS, src = pcall(debug.info, c.Function, "s")
+						if okS and tostring(src) == "ReplicatedStorage.Modules.Stands" then
+							patchManhattanConn(c.Function)
+						end
+					end
+				end
+			end
+		end
+		restoreManhattanVisuals()
+	end
+
+	local function ensureStartReadingHook()
+		local mods = ReplicatedStorage:FindFirstChild("Modules")
+		local standsMod = mods and mods:FindFirstChild("Stands")
+		if not standsMod then return end
+		local okReq, Stands = pcall(require, standsMod)
+		if not okReq or type(Stands) ~= "table" then return end
+		local mtDef = Stands.stands and Stands.stands["Manhattan Transfer"]
+		if not mtDef and type(Stands.GetDefinition) == "function" then
+			local okDef, def = pcall(Stands.GetDefinition, Stands, LocalPlayer.Character, "Manhattan Transfer")
+			if okDef then mtDef = def end
+		end
+		if mtDef and type(mtDef.CustomFunctions) == "table" and type(mtDef.CustomFunctions.StartReading) == "function" then
+			if type(_G.StandOut_ManhattanStartReadingOrig) ~= "function" then
+				_G.StandOut_ManhattanStartReadingOrig = mtDef.CustomFunctions.StartReading
+			end
+			mtDef.CustomFunctions.StartReading = function(...)
+				local res = _G.StandOut_ManhattanStartReadingOrig(...)
+				if noManhattanBlindOn and isInstanceAlive() then
+					task.defer(applyManhattanPatchNow)
+				end
+				return res
+			end
+		end
+	end
+
+	appMod.toggleRemoveManhattanBlind = function(state)
+		noManhattanBlindOn = (state == true)
+		if noManhattanBlindOn then
+			ensureStartReadingHook()
+			applyManhattanPatchNow()
+		else
+			clearFxGuards()
+		end
+	end
+
+	appMod.isRemoveManhattanBlindEnabled = function()
+		return noManhattanBlindOn == true
+	end
+end)()
+
+;(function()
 	local keepRespawnProtOn = false
 	local disabledConns = {}
 	local activeWatcherConns = {}
@@ -4788,7 +4959,7 @@ appMod.buildMiscBody = function(tab, parentFrame)
 
 	local miscSpacer = Instance.new("Frame")
 	miscSpacer.BackgroundTransparency = 1
-	miscSpacer.Position = UDim2.fromOffset(0, 464)
+	miscSpacer.Position = UDim2.fromOffset(0, 500)
 	miscSpacer.Size = UDim2.new(1, 0, 0, 14)
 	miscSpacer.Parent = body
 
@@ -4823,34 +4994,39 @@ appMod.buildMiscBody = function(tab, parentFrame)
 		if appMod.toggleKeepRespawnProtection then appMod.toggleKeepRespawnProtection(state) end
 	end, true)
 
+	configControls.noManhattanBlind = buildToggle(body, "Remove Manhattan Fog/Blindness", 178, true, function(state)
+		if appMod.toggleRemoveManhattanBlind then appMod.toggleRemoveManhattanBlind(state) end
+	end, true)
+	if appMod.toggleRemoveManhattanBlind then appMod.toggleRemoveManhattanBlind(true) end
+
 	local lblMove = Instance.new("TextLabel")
 	lblMove.Text = "Movement"
 	lblMove.Font = Enum.Font.GothamBold
 	lblMove.TextSize = 11
 	lblMove.TextColor3 = C_ACCENT_SOFT
 	lblMove.BackgroundTransparency = 1
-	lblMove.Position = UDim2.fromOffset(PAGE_PAD_X, 186)
+	lblMove.Position = UDim2.fromOffset(PAGE_PAD_X, 222)
 	lblMove.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 18)
 	lblMove.TextXAlignment = Enum.TextXAlignment.Left
 	lblMove.Parent = body
 
-	configControls.fly = buildToggle(body, "Fly (WASD + Space/Shift)", 208, false, function(state)
+	configControls.fly = buildToggle(body, "Fly (WASD + Space/Shift)", 244, false, function(state)
 		if appMod.move and appMod.move.toggleFly then appMod.move.toggleFly(state) end
 	end, true)
 
-	configControls.flySpeed = buildSlider(body, "Fly Speed", 10, 500, 50, 246, true, function(val)
+	configControls.flySpeed = buildSlider(body, "Fly Speed", 10, 500, 50, 282, true, function(val)
 		if appMod.move then appMod.move.flySpeed = val end
 	end)
 
-	configControls.noclip = buildToggle(body, "Noclip", 304, false, function(state)
+	configControls.noclip = buildToggle(body, "Noclip", 340, false, function(state)
 		if appMod.move and appMod.move.toggleNoclip then appMod.move.toggleNoclip(state) end
 	end, true)
 
-	configControls.walkspeed = buildToggle(body, "Walkspeed", 340, false, function(state)
+	configControls.walkspeed = buildToggle(body, "Walkspeed", 376, false, function(state)
 		if appMod.move and appMod.move.toggleWalkspeed then appMod.move.toggleWalkspeed(state) end
 	end, true)
 
-	configControls.wsSpeed = buildSlider(body, "Walkspeed Value", 16, 300, 16, 378, true, function(val)
+	configControls.wsSpeed = buildSlider(body, "Walkspeed Value", 16, 300, 16, 414, true, function(val)
 		if appMod.move then appMod.move.wsSpeed = val end
 	end)
 
@@ -11057,6 +11233,8 @@ local function serializeCurrentConfig()
 			camNoclipKey        = configControls.camNoclip and configControls.camNoclip.getKeybind() or nil,
 			keepRespawnProt     = configControls.keepRespawnProt and configControls.keepRespawnProt.getState() or false,
 			keepRespawnProtKey  = configControls.keepRespawnProt and configControls.keepRespawnProt.getKeybind() or nil,
+			noManhattanBlind    = configControls.noManhattanBlind and configControls.noManhattanBlind.getState() or false,
+			noManhattanBlindKey = configControls.noManhattanBlind and configControls.noManhattanBlind.getKeybind() or nil,
 			fly          = configControls.fly and configControls.fly.getState() or false,
 			flyKey       = configControls.fly and configControls.fly.getKeybind() or nil,
 			flySpeed     = configControls.flySpeed and configControls.flySpeed.getValue() or (appMod.move and appMod.move.flySpeed or 50),
@@ -11093,6 +11271,8 @@ local function applyConfigTable(cfg)
 		if configControls.camNoclip and m.camNoclipKey ~= nil then configControls.camNoclip.setKeybind(m.camNoclipKey) end
 		if configControls.keepRespawnProt and m.keepRespawnProt ~= nil then configControls.keepRespawnProt.setState(m.keepRespawnProt) end
 		if configControls.keepRespawnProt and m.keepRespawnProtKey ~= nil then configControls.keepRespawnProt.setKeybind(m.keepRespawnProtKey) end
+		if configControls.noManhattanBlind and m.noManhattanBlind ~= nil then configControls.noManhattanBlind.setState(m.noManhattanBlind == true) end
+		if configControls.noManhattanBlind and m.noManhattanBlindKey ~= nil then configControls.noManhattanBlind.setKeybind(m.noManhattanBlindKey) end
 		if configControls.fly and m.fly ~= nil then configControls.fly.setState(m.fly) end
 		if configControls.fly and m.flyKey ~= nil then configControls.fly.setKeybind(m.flyKey) end
 		if configControls.noclip and m.noclip ~= nil then configControls.noclip.setState(m.noclip) end
