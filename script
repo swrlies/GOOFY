@@ -1,6 +1,12 @@
 --!nocheck
 --=====================================================================
--- Stand Out Dashboard v81
+-- Stand Out Dashboard v85
+--   * Fixed TabBar divider SortOrder & Header countLabel badge spacing
+--   * Restored classic menu UI with v83 tab order & translucent opacity
+--   * Fixed Noclip/Barge CanCollide corruption & upright lock release
+--   * Added Remove Manhattan Fog/Blindness & Unlock Zoom (Min/Max)
+--   * Replaced Turkeys tab with multi-event seasonal Events tab
+--   * Fixed Manhattan rifle optic LockFirstPerson zoom-out recovery
 --   * Tabbed-out Heavy Swing via PlayerController (token-verified
 --     heavySwing -> beginBasicAttack -> sendCombat -> meleeRemote)
 --   * Tabbed-out Item / Supply / World Event collection via zero-hold
@@ -17,10 +23,19 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v81"
+_G.StandOut_Version = "v92"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
+if type(_G.StandOut_CleanupLuck) == "function" then
+	pcall(_G.StandOut_CleanupLuck)
+	_G.StandOut_CleanupLuck = nil
+end
+if type(_G.StandOut_CleanupPilot) == "function" then
+	pcall(_G.StandOut_CleanupPilot)
+	_G.StandOut_CleanupPilot = nil
+end
+_G.StandOut_FilterSendCombat = nil
 
 local function isInstanceAlive()
 	return _G.StandOut_ActiveID == _INSTANCE_ID
@@ -130,7 +145,7 @@ if isStrandedOnMainMenu() then
 		pill.TextColor3 = Color3.fromRGB(238, 241, 246)
 		pill.Font = Enum.Font.GothamBold
 		pill.TextSize = 12
-		pill.Text = "Stand Out v81: Auto-Play waiting..."
+		pill.Text = "Stand Out " .. tostring(_G.StandOut_Version) .. ": Auto-Play waiting..."
 		pill.Parent = menuGui
 		local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 6); mc.Parent = pill
 
@@ -196,8 +211,8 @@ local CATEGORY_PRIORITY = {
 	["Scrap Barges"]    = 3,
 }
 
-local C_BG          = Color3.fromRGB(14, 16, 21)
-local C_HEADER      = Color3.fromRGB(20, 23, 30)
+local C_BG          = Color3.fromRGB(14, 15, 21)
+local C_HEADER      = Color3.fromRGB(18, 20, 28)
 local C_PANEL       = Color3.fromRGB(25, 29, 38)
 local C_ROW         = Color3.fromRGB(31, 36, 47)
 local C_ROW_HOT     = Color3.fromRGB(42, 48, 62)
@@ -1524,6 +1539,24 @@ end)()
 --=====================================================================
 -- GUI Shell
 --=====================================================================
+if type(_G.StandOut_UnloadUI) == "function" then
+	pcall(_G.StandOut_UnloadUI)
+	_G.StandOut_UnloadUI = nil
+end
+do
+	local function purgeOldMacLib(parent)
+		if not parent then return end
+		for _, ch in ipairs(parent:GetChildren()) do
+			if ch:IsA("ScreenGui") and (ch.Name == "StandOutMacLib" or ch:GetAttribute("StandOut_MacLib") == true) then
+				ch:Destroy()
+			end
+		end
+	end
+	pcall(function() purgeOldMacLib(typeof(gethui) == "function" and gethui() or nil) end)
+	pcall(function() purgeOldMacLib(game:GetService("CoreGui")) end)
+	purgeOldMacLib(PlayerGui)
+end
+
 local oldGui = PlayerGui:FindFirstChild("SpawnedItemsMonitor")
 if oldGui then oldGui:Destroy() end
 
@@ -1579,7 +1612,7 @@ toggleBtn.Font              = Enum.Font.GothamBold
 toggleBtn.TextSize          = 12
 toggleBtn.TextColor3        = C_TEXT
 toggleBtn.BackgroundColor3  = C_ACCENT
-toggleBtn.BackgroundTransparency = 0.08
+toggleBtn.BackgroundTransparency = 0
 toggleBtn.Visible           = false
 toggleBtn.Parent            = gui
 corner(toggleBtn, 19)
@@ -1590,16 +1623,18 @@ main.Name             = "Main"
 main.Position         = UDim2.new(0.5, -math.floor(uiChrome.initW / 2), 0, uiChrome.initY)
 main.Size             = UDim2.fromOffset(uiChrome.initW, uiChrome.initH)
 main.BackgroundColor3 = C_BG
+main.BackgroundTransparency = 0
 main.BorderSizePixel  = 0
 main.ClipsDescendants = true
 main.Parent           = gui
 corner(main, 10)
-stroke(main, C_STROKE, 1, 0.22)
+stroke(main, C_ACCENT, 1, 0.72)
 
 local header = Instance.new("Frame")
 header.Name             = "Header"
 header.Size             = UDim2.new(1, 0, 0, 38)
 header.BackgroundColor3 = C_HEADER
+header.BackgroundTransparency = 0
 header.BorderSizePixel  = 0
 header.Active           = false
 header.ZIndex           = 10
@@ -1634,7 +1669,7 @@ do
 
 	local verBadge = Instance.new("Frame")
 	verBadge.Position               = UDim2.fromOffset(92, 10)
-	verBadge.Size                   = UDim2.fromOffset(32, 18)
+	verBadge.Size                   = UDim2.fromOffset(42, 18)
 	verBadge.BackgroundColor3       = C_PANEL
 	verBadge.BorderSizePixel        = 0
 	verBadge.ZIndex                 = 10
@@ -1643,8 +1678,8 @@ do
 	stroke(verBadge, C_STROKE, 1, 0.45)
 
 	local verLabel = Instance.new("TextLabel")
-	verLabel.Text              = "v81"
-	verLabel.Font              = Enum.Font.Code
+	verLabel.Text              = tostring(_G.StandOut_Version)
+	verLabel.Font              = Enum.Font.GothamBold
 	verLabel.TextSize          = 10
 	verLabel.TextColor3        = C_SUB
 	verLabel.BackgroundTransparency = 1
@@ -1660,9 +1695,9 @@ countLabel.Font             = Enum.Font.GothamBold
 countLabel.TextSize         = 10
 countLabel.TextColor3       = C_TEXT
 countLabel.BackgroundColor3 = C_ACCENT
-countLabel.BackgroundTransparency = 0.15
+countLabel.BackgroundTransparency = 0
 countLabel.Size             = UDim2.fromOffset(65, 20)
-countLabel.Position         = UDim2.fromOffset(132, 9)
+countLabel.Position         = UDim2.fromOffset(142, 9)
 countLabel.Active           = false
 countLabel.ZIndex           = 10
 countLabel.Parent           = header
@@ -1719,6 +1754,7 @@ do
 	tabList.FillDirection       = Enum.FillDirection.Vertical
 	tabList.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	tabList.VerticalAlignment   = Enum.VerticalAlignment.Top
+	tabList.SortOrder           = Enum.SortOrder.LayoutOrder
 	tabList.Padding             = UDim.new(0, 4)
 	tabList.Parent              = tabBar
 
@@ -2296,17 +2332,17 @@ local function buildToggle(parent, label, yOffset, defaultState, onChange, allow
 	container.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 30)
 	container.Position = UDim2.fromOffset(PAGE_PAD_X, yOffset)
 	container.BackgroundColor3 = C_PANEL
-	container.BackgroundTransparency = 0.35
+	container.BackgroundTransparency = 0
 	container.BorderSizePixel = 0
 	container.Parent = parent
 	corner(container, 6)
 	stroke(container, C_STROKE, 1, 0.6)
 
 	container.MouseEnter:Connect(function()
-		container.BackgroundTransparency = 0.1
+		container.BackgroundColor3 = C_ROW_HOT
 	end)
 	container.MouseLeave:Connect(function()
-		container.BackgroundTransparency = 0.35
+		container.BackgroundColor3 = C_PANEL
 	end)
 
 	local labelLbl = Instance.new("TextLabel")
@@ -2676,18 +2712,20 @@ end)()
 			if type(uv) == "function" then
 				local okCs, cs = pcall(debug.getconstants, uv)
 				if okCs and type(cs) == "table" then
-					local shouldNoop, isSetHelper = false, false
+					local shouldNoop, isSetHelper, isOpticFn = false, false, false
 					for _, c in pairs(cs) do
 						local s = tostring(c)
-						if s == "ManhattanBlindRestore" or s == "ZoomApplied" or s == "CameraMaxZoomDistance" or s == "NewLocalVisibilityMask" then
+						if s == "ManhattanRifleOptic" then
+							isOpticFn = true
+						elseif s == "ManhattanBlindRestore" or s == "ZoomApplied" or s == "NewLocalVisibilityMask" then
 							shouldNoop = true
 						elseif s == "abs" or s == "Color3" then
 							isSetHelper = true
 						end
 					end
-					if shouldNoop then
+					if shouldNoop and not isOpticFn then
 						pcall(debug.setupvalue, fn, idx, noop)
-					elseif isSetHelper then
+					elseif isSetHelper and not isOpticFn then
 						local origSet = uv
 						pcall(debug.setupvalue, fn, idx, function(obj, prop, val)
 							if obj == LightingService and (prop == "FogStart" or prop == "FogEnd" or prop == "FogColor") then
@@ -2794,6 +2832,7 @@ end)()
 
 	local function enforceZoom()
 		if not unlockZoomOn or not isInstanceAlive() or applyingZoom then return end
+		if LocalPlayer.CameraMode == Enum.CameraMode.LockFirstPerson then return end
 		applyingZoom = true
 		if LocalPlayer.CameraMinZoomDistance ~= UNLOCK_MIN_ZOOM then
 			LocalPlayer.CameraMinZoomDistance = UNLOCK_MIN_ZOOM
@@ -2813,8 +2852,21 @@ end)()
 			origMaxZoom = math.max(LocalPlayer.CameraMaxZoomDistance, 128)
 			if origMaxZoom >= UNLOCK_MAX_ZOOM then origMaxZoom = 400 end
 			enforceZoom()
-			table.insert(zoomConns, LocalPlayer:GetPropertyChangedSignal("CameraMinZoomDistance"):Connect(enforceZoom))
-			table.insert(zoomConns, LocalPlayer:GetPropertyChangedSignal("CameraMaxZoomDistance"):Connect(enforceZoom))
+			table.insert(zoomConns, LocalPlayer:GetPropertyChangedSignal("CameraMinZoomDistance"):Connect(function()
+				if not unlockZoomOn or applyingZoom then return end
+				task.defer(enforceZoom)
+				task.delay(0.05, enforceZoom)
+			end))
+			table.insert(zoomConns, LocalPlayer:GetPropertyChangedSignal("CameraMaxZoomDistance"):Connect(function()
+				if not unlockZoomOn or applyingZoom then return end
+				task.defer(enforceZoom)
+			end))
+			table.insert(zoomConns, LocalPlayer:GetPropertyChangedSignal("CameraMode"):Connect(function()
+				if not unlockZoomOn or applyingZoom then return end
+				if LocalPlayer.CameraMode == Enum.CameraMode.Classic then
+					task.delay(0.05, enforceZoom)
+				end
+			end))
 			table.insert(zoomConns, LocalPlayer.CharacterAdded:Connect(function()
 				task.defer(enforceZoom)
 				task.delay(0.3, enforceZoom)
@@ -2944,6 +2996,1797 @@ end)()
 
 	appMod.isKeepRespawnProtectionEnabled = function()
 		return keepRespawnProtOn == true
+	end
+end)()
+
+--=====================================================================
+-- Hey Ya! Stand Control ("Inspiration!" + "Premonition" + Tap Guard)
+--=====================================================================
+;(function()
+	local autoBuildLuckOn = false
+	local autoPremonitionMaxOn = false
+	local autoRebuildLuckOutOn = false
+	local safeTapGuardOn = true
+
+	local loopToken = 0
+	local loopRunning = false
+	local actionInFlight = false
+	local heyYaConns = {}
+
+	local weStartedHold = false
+	local inspHoldStartedAt = 0
+	local lastClientInspStart = 0
+	local lastInspFireAt = 0
+	local lastPremAttemptAt = 0
+	local pauseUntil = 0
+	local cycleStatus = "Idle"
+
+	local cachedSkillsMod = nil
+	local cachedUtilityMod = nil
+	local origCanUseWhileStunned = nil
+	local statusListeners = {}
+
+	local MIN_SAFE_HOLD_SEC = 0.38
+	local PREM_HOLD_TIMEOUT = 0.55
+
+	local function emitStatusChange()
+		for _, fn in ipairs(statusListeners) do
+			pcall(fn)
+		end
+	end
+
+	local function setCycleStatus(msg)
+		if cycleStatus ~= msg then
+			cycleStatus = msg
+			emitStatusChange()
+		end
+	end
+
+	local function disconnectHeyYaConns()
+		for _, c in ipairs(heyYaConns) do
+			pcall(function() c:Disconnect() end)
+		end
+		table.clear(heyYaConns)
+	end
+
+	local function getSkillsMod()
+		if cachedSkillsMod then return cachedSkillsMod end
+		local ok, mod = pcall(function()
+			local mods = ReplicatedStorage:FindFirstChild("Modules")
+			local s = mods and mods:FindFirstChild("Skills")
+			return s and require(s) or nil
+		end)
+		if ok and type(mod) == "table" then
+			cachedSkillsMod = mod
+		end
+		return cachedSkillsMod
+	end
+
+	local function getUtilityMod()
+		if cachedUtilityMod then return cachedUtilityMod end
+		local ok, mod = pcall(function()
+			local mods = ReplicatedStorage:FindFirstChild("Modules")
+			local u = mods and mods:FindFirstChild("Utility")
+			return u and require(u) or nil
+		end)
+		if ok and type(mod) == "table" then
+			cachedUtilityMod = mod
+		end
+		return cachedUtilityMod
+	end
+
+	local function setInspirationStunAllowed(enabled)
+		local skillsMod = getSkillsMod()
+		local tbl = skillsMod and skillsMod.skills
+		local insp = tbl and tbl["Inspiration!"]
+		if type(insp) ~= "table" then return end
+		if enabled then
+			if origCanUseWhileStunned == nil then
+				origCanUseWhileStunned = insp.canUseWhileStunned
+			end
+			insp.canUseWhileStunned = true
+		else
+			if origCanUseWhileStunned ~= nil then
+				insp.canUseWhileStunned = origCanUseWhileStunned
+				origCanUseWhileStunned = nil
+			end
+		end
+	end
+
+	local function getCombatRemote()
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		return remotes and remotes:FindFirstChild("Combat") or nil
+	end
+
+	local function getSkillSlot(slotName)
+		local data = LocalPlayer:FindFirstChild("Data")
+		local skills = data and data:FindFirstChild("Skills")
+		return skills and skills:FindFirstChild(slotName) or nil
+	end
+
+	local function getStandModel()
+		local gameFolder = workspace:FindFirstChild("Game")
+		local standsFolder = gameFolder and gameFolder:FindFirstChild("Stands")
+		local ov = standsFolder and standsFolder:FindFirstChild(LocalPlayer.Name)
+		if ov and ov:IsA("ObjectValue") and ov.Value then
+			return ov.Value
+		end
+		local char = LocalPlayer.Character
+		if char then
+			local chStand = char:FindFirstChild(LocalPlayer.Name)
+			if chStand and chStand:GetAttribute("Luck") ~= nil then
+				return chStand
+			end
+		end
+		return nil
+	end
+
+	local function getLuckNumbers()
+		local st = getStandModel()
+		if not st then return 0, 0, false end
+		local luck = st:GetAttribute("Luck")
+		local maxLuck = st:GetAttribute("MaxLuck")
+		if type(luck) ~= "number" then return 0, 0, false end
+		if type(maxLuck) ~= "number" or maxLuck <= 0 then maxLuck = 5 end
+		return luck, maxLuck, true
+	end
+
+	local function isPremonitionActive()
+		local char = LocalPlayer.Character
+		return char ~= nil and char:GetAttribute("Dodging") == "PremDodge"
+	end
+
+	local function isHeyYaReady()
+		local char = LocalPlayer.Character
+		if not char or not char.Parent then return false, nil, nil, nil end
+		if char:GetAttribute("CombatLifeEnded") == true then return false, nil, nil, nil end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 then return false, nil, nil, nil end
+		if char:GetAttribute("Summoned") ~= true then return false, nil, nil, nil end
+		local s1 = getSkillSlot("Skill1")
+		if not s1 or s1.Value ~= "Inspiration!" then return false, nil, nil, nil end
+		local s3 = getSkillSlot("Skill3")
+		return true, char, s1, s3
+	end
+
+	local function isOtherSkillInUse()
+		local data = LocalPlayer:FindFirstChild("Data")
+		local skills = data and data:FindFirstChild("Skills")
+		if not skills then return false end
+		for _, child in ipairs(skills:GetChildren()) do
+			if child.Name ~= "Skill1" and child:GetAttribute("InUse") == true then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function getSkillAimArgs(char)
+		local util = getUtilityMod()
+		local hitCF = nil
+		if util and type(util.getFilteredMouseHit) == "function" then
+			local ok, res = pcall(util.getFilteredMouseHit, util)
+			if ok and res ~= nil then hitCF = res end
+		end
+		if hitCF == nil and char then
+			local hrp = char:FindFirstChild("HumanoidRootPart")
+			if hrp then hitCF = hrp.CFrame end
+		end
+		local closest = nil
+		if util and type(util.getClosestMouse) == "function" and char then
+			local ok, res = pcall(function()
+				return util:getClosestMouse(char, LocalPlayer:GetMouse(), workspace.CurrentCamera)
+			end)
+			if ok then closest = res end
+		end
+		return hitCF, closest
+	end
+
+	local function buildStatePayload(isHolding)
+		return {
+			HoldingSkill = isHolding,
+			Summoned = true,
+			Stunned = false,
+			CombatDisabled = false,
+			Piloting = false,
+			Swinging = false,
+			HeavySwinging = false,
+			Gripping = false,
+			Dashing = false,
+			Blocking = false,
+			HitEnabled = true,
+		}
+	end
+
+	-- NEVER taps Inspiration! (strictly guarantees >= MIN_SAFE_HOLD_SEC before release)
+	local function safeReleaseInspiration(force)
+		local s1 = getSkillSlot("Skill1")
+		local inUse = s1 and s1:GetAttribute("InUse") == true
+		if not weStartedHold and not force and not inUse then return end
+
+		local refStart = math.max(inspHoldStartedAt, lastInspFireAt)
+		if refStart > 0 then
+			local elapsed = os.clock() - refStart
+			if elapsed < MIN_SAFE_HOLD_SEC then
+				task.wait(MIN_SAFE_HOLD_SEC - elapsed)
+			end
+		end
+
+		s1 = getSkillSlot("Skill1")
+		if s1 and s1:GetAttribute("InUse") ~= true and not weStartedHold then
+			return
+		end
+
+		local combat = getCombatRemote()
+		if combat then
+			local hitCF, closest = getSkillAimArgs(LocalPlayer.Character)
+			pcall(function()
+				combat:FireServer("ReleasedSkill", "Inspiration!", hitCF, false, closest, buildStatePayload(false))
+			end)
+		end
+		weStartedHold = false
+		inspHoldStartedAt = 0
+	end
+
+	local function startBuildLuckHold()
+		local ready, char, s1 = isHeyYaReady()
+		if not ready or not s1 then return false end
+		if isPremonitionActive() then return false end
+		if s1:GetAttribute("InUse") == true then
+			weStartedHold = true
+			if inspHoldStartedAt == 0 then inspHoldStartedAt = os.clock() end
+			return true
+		end
+		if s1:GetAttribute("OnCooldown") == true then return false end
+
+		local data = LocalPlayer:FindFirstChild("Data")
+		local skillActive = data and data:FindFirstChild("SkillActive")
+		if skillActive and skillActive.Value == true then return false end
+		if isOtherSkillInUse() then return false end
+
+		local now = os.clock()
+		if (now - lastInspFireAt) < 0.35 then return false end
+
+		local combat = getCombatRemote()
+		if not combat then return false end
+
+		lastInspFireAt = now
+		inspHoldStartedAt = now
+		weStartedHold = true
+		local hitCF, closest = getSkillAimArgs(char)
+		pcall(function()
+			combat:FireServer("Skill", "Inspiration!", hitCF, false, closest, buildStatePayload(true))
+		end)
+		return true
+	end
+
+	-- Safely holds Premonition (Skill 3) long enough to toggle PremDodge ON/OFF without triggering the 31s counter
+	local function holdTogglePremonition(targetState)
+		if actionInFlight then return false end
+		local ready, char, s1, s3 = isHeyYaReady()
+		if not ready or not s3 or s3.Value ~= "Premonition" then return false end
+		if s3:GetAttribute("OnCooldown") == true or s3:GetAttribute("InUse") == true then return false end
+		local curActive = isPremonitionActive()
+		if targetState ~= nil and curActive == targetState then return true end
+
+		local now = os.clock()
+		if (now - lastPremAttemptAt) < 1.6 then return false end
+
+		actionInFlight = true
+		local ok, toggled = pcall(function()
+			if s1 and s1:GetAttribute("InUse") == true then
+				setCycleStatus("Finishing Luck hold safely...")
+				safeReleaseInspiration(true)
+				local tWait = os.clock()
+				while s1:GetAttribute("InUse") == true and (os.clock() - tWait) < 0.3 do
+					task.wait(0.03)
+				end
+				task.wait(0.06)
+			end
+
+			if not isInstanceAlive() then return false end
+			ready, char, s1, s3 = isHeyYaReady()
+			if not ready or not s3 or s3:GetAttribute("OnCooldown") == true then return false end
+			if targetState ~= nil and isPremonitionActive() == targetState then return true end
+
+			local combat = getCombatRemote()
+			if not combat then return false end
+
+			lastPremAttemptAt = os.clock()
+			setCycleStatus(curActive and "Toggling Premonition OFF (hold)..." or "Enabling Premonition (hold 3)...")
+			local hitCF, closest = getSkillAimArgs(char)
+			combat:FireServer("Skill", "Premonition", hitCF, false, closest, buildStatePayload(true))
+
+			local t0 = os.clock()
+			while (os.clock() - t0) < PREM_HOLD_TIMEOUT do
+				if not isInstanceAlive() then break end
+				if isPremonitionActive() ~= curActive then
+					break
+				end
+				task.wait(0.04)
+			end
+
+			-- Never release early if not toggled yet; only release once >=0.38s elapsed or PremDodge flipped
+			local elapsed = os.clock() - t0
+			if isPremonitionActive() == curActive and elapsed < 0.38 then
+				task.wait(0.38 - elapsed)
+			end
+
+			hitCF, closest = getSkillAimArgs(LocalPlayer.Character)
+			combat:FireServer("ReleasedSkill", "Premonition", hitCF, false, closest, buildStatePayload(false))
+			task.wait(0.08)
+			return isPremonitionActive() ~= curActive
+		end)
+		actionInFlight = false
+		emitStatusChange()
+		return ok and toggled == true
+	end
+
+	local function stepHeyYaAutomation()
+		if not isInstanceAlive() then return end
+		if actionInFlight then return end
+
+		local ready, _, s1, s3 = isHeyYaReady()
+		if not ready then
+			if weStartedHold then
+				safeReleaseInspiration(true)
+			end
+			setCycleStatus("Waiting for Hey Ya! summoned")
+			return
+		end
+
+		local luck, maxLuck, hasLuck = getLuckNumbers()
+		local premOn = isPremonitionActive()
+		local s1InUse = s1 and s1:GetAttribute("InUse") == true
+		local s1CD = s1 and s1:GetAttribute("OnCooldown") == true
+
+		-- 1. If Luck is FULL and Auto Premonition at Max Luck is ON -> enable Premonition
+		if autoPremonitionMaxOn and hasLuck and maxLuck > 0 and luck >= maxLuck and not premOn then
+			if s3 and s3.Value == "Premonition" and s3:GetAttribute("OnCooldown") ~= true then
+				setCycleStatus("Max Luck reached! Enabling Premonition...")
+				task.spawn(function()
+					holdTogglePremonition(true)
+				end)
+				return
+			end
+		end
+
+		-- 2. If Luck is OUT (0) and Auto Rebuild Luck When Out is ON:
+		--    if PremDodge is still active on server, turn it off cleanly first; then engage Luck building!
+		if autoRebuildLuckOutOn and hasLuck and luck <= 0 then
+			if premOn then
+				if s3 and s3.Value == "Premonition" and s3:GetAttribute("OnCooldown") ~= true then
+					if (os.clock() - lastPremAttemptAt) >= 1.6 then
+						setCycleStatus("Luck & dodges out! Turning Premonition off...")
+						task.spawn(function()
+							holdTogglePremonition(false)
+						end)
+					else
+						setCycleStatus("Waiting Premonition toggle cooldown...")
+					end
+					return
+				end
+			else
+				if not autoBuildLuckOn then
+					if configControls.autoBuildLuck and configControls.autoBuildLuck.setState then
+						configControls.autoBuildLuck.setState(true)
+					else
+						appMod.toggleAutoBuildLuck(true)
+					end
+					return
+				end
+			end
+		end
+
+		-- 3. Auto Build Luck maintenance (never runs while Premonition dodge aura is active)
+		if autoBuildLuckOn then
+			if premOn then
+				if weStartedHold then weStartedHold = false end
+				setCycleStatus(string.format("Premonition ON (%d dodges left)", luck))
+				return
+			end
+			if os.clock() < pauseUntil then
+				setCycleStatus("Paused for manual skill...")
+				return
+			end
+			if s1InUse then
+				weStartedHold = true
+				if inspHoldStartedAt == 0 then inspHoldStartedAt = os.clock() end
+				setCycleStatus(string.format("Building Luck (%d/%d)...", luck, maxLuck))
+				return
+			end
+			if s1CD then
+				setCycleStatus("Skill 1 on cooldown...")
+				return
+			end
+			if startBuildLuckHold() then
+				setCycleStatus(string.format("Building Luck (%d/%d)...", luck, maxLuck))
+			end
+			return
+		end
+
+		-- Idle / passive telemetry
+		if premOn then
+			setCycleStatus(string.format("Premonition ON (%d dodges left)", luck))
+		elseif s1InUse then
+			setCycleStatus(string.format("Holding Inspiration (%d/%d)", luck, maxLuck))
+		else
+			setCycleStatus(string.format("Ready (%d/%d Luck)", luck, maxLuck))
+		end
+	end
+
+	local function installSendCombatFilter()
+		_G.StandOut_FilterSendCombat = function(actionName, ...)
+			if not safeTapGuardOn or not isInstanceAlive() then return false end
+			local ready = isHeyYaReady()
+			if not ready then return false end
+			local skillName = select(1, ...)
+			if skillName ~= "Inspiration!" then return false end
+
+			if actionName == "Skill" then
+				-- Block any Inspiration! cast while Premonition dodge aura is active so stacks are never wasted on Lucky Uppercut
+				if isPremonitionActive() then
+					return true
+				end
+				lastClientInspStart = os.clock()
+				local st = select(5, ...)
+				if type(st) == "table" then
+					st.HoldingSkill = true
+				end
+				return false
+			elseif actionName == "ReleasedSkill" then
+				-- While Auto Build Luck is actively holding, ignore accidental quick client releases
+				if autoBuildLuckOn and not actionInFlight and not isPremonitionActive() and os.clock() >= pauseUntil then
+					return true
+				end
+				local ref = math.max(inspHoldStartedAt, lastInspFireAt, lastClientInspStart)
+				if ref > 0 and (os.clock() - ref) < MIN_SAFE_HOLD_SEC then
+					-- Wait until past HoldTime (0.18s) before releasing so tap Lucky Uppercut never triggers
+					local waitDur = MIN_SAFE_HOLD_SEC - (os.clock() - ref)
+					local a1, a2, a3, a4, a5 = ...
+					task.delay(waitDur, function()
+						if not isInstanceAlive() then return end
+						local combat = getCombatRemote()
+						if combat then
+							pcall(function()
+								combat:FireServer("ReleasedSkill", a1, a2, a3, a4, a5)
+							end)
+						end
+					end)
+					return true
+				end
+			end
+			return false
+		end
+		if appMod.wrapPlayerController then
+			pcall(appMod.wrapPlayerController)
+		end
+	end
+
+	local function isOtherSkillKey(input)
+		if not input or input.KeyCode == Enum.KeyCode.Unknown then return false end
+		local data = LocalPlayer:FindFirstChild("Data")
+		local settings = data and data:FindFirstChild("Settings")
+		local binds = settings and settings:FindFirstChild("Keybinds")
+		if not binds then return false end
+		local keyName = input.KeyCode.Name
+		for _, child in ipairs(binds:GetChildren()) do
+			if child:IsA("StringValue") and child.Value == keyName then
+				local slot = child.Name:match("^(Skill%d+)")
+				if slot and slot ~= "Skill1" then
+					local skills = data:FindFirstChild("Skills")
+					local sv = skills and skills:FindFirstChild(slot)
+					if sv and sv.Value ~= "" then
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	local function bindWatchers()
+		disconnectHeyYaConns()
+		if appMod.wrapPlayerController then
+			pcall(appMod.wrapPlayerController)
+		end
+
+		local s1 = getSkillSlot("Skill1")
+		if s1 then
+			table.insert(heyYaConns, s1:GetAttributeChangedSignal("InUse"):Connect(function()
+				if not isInstanceAlive() then return end
+				if s1:GetAttribute("InUse") == true then
+					if inspHoldStartedAt == 0 then inspHoldStartedAt = os.clock() end
+				else
+					inspHoldStartedAt = 0
+					if autoBuildLuckOn and not actionInFlight and not isPremonitionActive() then
+						task.delay(0.05, stepHeyYaAutomation)
+					end
+				end
+				emitStatusChange()
+			end))
+			table.insert(heyYaConns, s1:GetAttributeChangedSignal("OnCooldown"):Connect(function()
+				if not isInstanceAlive() then return end
+				emitStatusChange()
+				if s1:GetAttribute("OnCooldown") ~= true and autoBuildLuckOn then
+					task.delay(0.05, stepHeyYaAutomation)
+				end
+			end))
+		end
+
+		local s3 = getSkillSlot("Skill3")
+		if s3 then
+			table.insert(heyYaConns, s3:GetAttributeChangedSignal("OnCooldown"):Connect(function()
+				emitStatusChange()
+			end))
+		end
+
+		local st = getStandModel()
+		if st then
+			table.insert(heyYaConns, st:GetAttributeChangedSignal("Luck"):Connect(function()
+				emitStatusChange()
+				if autoPremonitionMaxOn or autoRebuildLuckOutOn then
+					task.defer(stepHeyYaAutomation)
+				end
+			end))
+			table.insert(heyYaConns, st:GetAttributeChangedSignal("MaxLuck"):Connect(function()
+				emitStatusChange()
+			end))
+		end
+
+		local char = LocalPlayer.Character
+		if char then
+			table.insert(heyYaConns, char:GetAttributeChangedSignal("Dodging"):Connect(function()
+				emitStatusChange()
+				if autoBuildLuckOn or autoRebuildLuckOutOn or autoPremonitionMaxOn then
+					task.defer(stepHeyYaAutomation)
+				end
+			end))
+			table.insert(heyYaConns, char:GetAttributeChangedSignal("Summoned"):Connect(function()
+				emitStatusChange()
+			end))
+			table.insert(heyYaConns, char:GetAttributeChangedSignal("Stunned"):Connect(function()
+				emitStatusChange()
+			end))
+		end
+
+		table.insert(heyYaConns, UserInputService.InputBegan:Connect(function(input, gameProcessed)
+			if not autoBuildLuckOn or not isInstanceAlive() then return end
+			if gameProcessed or UserInputService:GetFocusedTextBox() then return end
+			if isOtherSkillKey(input) then
+				pauseUntil = os.clock() + 0.75
+				local curS1 = getSkillSlot("Skill1")
+				if curS1 and curS1:GetAttribute("InUse") == true then
+					task.spawn(function()
+						safeReleaseInspiration(true)
+					end)
+				end
+			end
+		end))
+
+		table.insert(heyYaConns, LocalPlayer.CharacterAdded:Connect(function()
+			if not isInstanceAlive() then return end
+			weStartedHold = false
+			inspHoldStartedAt = 0
+			lastInspFireAt = 0
+			lastPremAttemptAt = 0
+			actionInFlight = false
+			task.delay(0.7, function()
+				if isInstanceAlive() and (autoBuildLuckOn or autoPremonitionMaxOn or autoRebuildLuckOutOn or safeTapGuardOn) then
+					installSendCombatFilter()
+					bindWatchers()
+					emitStatusChange()
+				end
+			end)
+		end))
+	end
+
+	local function refreshLoopState()
+		local anyLoopFeature = autoBuildLuckOn or autoPremonitionMaxOn or autoRebuildLuckOutOn
+		setInspirationStunAllowed(autoBuildLuckOn)
+
+		if safeTapGuardOn or anyLoopFeature then
+			installSendCombatFilter()
+			if #heyYaConns == 0 then
+				bindWatchers()
+			end
+		end
+
+		_G.StandOut_CleanupLuck = function()
+			autoBuildLuckOn = false
+			autoPremonitionMaxOn = false
+			autoRebuildLuckOutOn = false
+			safeTapGuardOn = false
+			loopToken += 1
+			loopRunning = false
+			disconnectHeyYaConns()
+			setInspirationStunAllowed(false)
+			if _G.StandOut_FilterSendCombat then
+				_G.StandOut_FilterSendCombat = nil
+			end
+			local s1 = getSkillSlot("Skill1")
+			if s1 and s1:GetAttribute("InUse") == true then
+				local combat = getCombatRemote()
+				if combat then
+					local hitCF, closest = getSkillAimArgs(LocalPlayer.Character)
+					pcall(function()
+						combat:FireServer("ReleasedSkill", "Inspiration!", hitCF, false, closest, buildStatePayload(false))
+					end)
+				end
+			end
+		end
+
+		if not anyLoopFeature then
+			loopToken += 1
+			loopRunning = false
+			if not safeTapGuardOn then
+				disconnectHeyYaConns()
+				_G.StandOut_FilterSendCombat = nil
+			end
+			emitStatusChange()
+			return
+		end
+
+		if loopRunning then
+			task.defer(stepHeyYaAutomation)
+			return
+		end
+
+		loopToken += 1
+		local myToken = loopToken
+		loopRunning = true
+		task.spawn(function()
+			while loopToken == myToken and isInstanceAlive() and (autoBuildLuckOn or autoPremonitionMaxOn or autoRebuildLuckOutOn) do
+				stepHeyYaAutomation()
+				task.wait(0.2)
+			end
+			if loopToken == myToken then
+				loopRunning = false
+			end
+		end)
+	end
+
+	appMod.toggleAutoBuildLuck = function(state)
+		autoBuildLuckOn = (state == true)
+		if not autoBuildLuckOn and weStartedHold then
+			task.spawn(function()
+				safeReleaseInspiration(true)
+				emitStatusChange()
+			end)
+		end
+		refreshLoopState()
+	end
+
+	appMod.toggleAutoPremonitionMax = function(state)
+		autoPremonitionMaxOn = (state == true)
+		refreshLoopState()
+	end
+
+	appMod.toggleAutoRebuildLuckOut = function(state)
+		autoRebuildLuckOutOn = (state == true)
+		refreshLoopState()
+	end
+
+	appMod.toggleSafeTapGuard = function(state)
+		safeTapGuardOn = (state == true)
+		refreshLoopState()
+	end
+
+	appMod.triggerPremonitionHold = function()
+		task.spawn(function()
+			holdTogglePremonition(nil)
+		end)
+	end
+
+	appMod.getHeyYaStatus = function()
+		local ready, char, s1, s3 = isHeyYaReady()
+		local luck, maxLuck, hasLuck = getLuckNumbers()
+		local premOn = isPremonitionActive()
+		local s1InUse = s1 and s1:GetAttribute("InUse") == true or false
+		local s1CD = s1 and s1:GetAttribute("OnCooldown") == true or false
+		local s3CD = s3 and s3:GetAttribute("OnCooldown") == true or false
+		local stunned = char and char:GetAttribute("Stunned") == true or false
+		local effectiveStatus = cycleStatus
+		if not actionInFlight and not (autoBuildLuckOn or autoPremonitionMaxOn or autoRebuildLuckOutOn) then
+			if not ready then
+				effectiveStatus = "Waiting for Hey Ya! summoned"
+			elseif premOn then
+				effectiveStatus = string.format("Premonition ON (%d dodges left)", luck)
+			elseif s1InUse then
+				effectiveStatus = string.format("Holding Inspiration (%d/%d)", luck, maxLuck)
+			else
+				effectiveStatus = string.format("Ready (%d/%d Luck)", luck, maxLuck)
+			end
+		end
+		return {
+			ready = ready,
+			hasLuck = hasLuck,
+			luck = luck,
+			maxLuck = maxLuck,
+			dodges = premOn and luck or 0,
+			premonitionOn = premOn,
+			inspInUse = s1InUse,
+			inspOnCooldown = s1CD,
+			premOnCooldown = s3CD,
+			stunned = stunned,
+			statusText = effectiveStatus,
+			autoBuildLuck = autoBuildLuckOn,
+			autoPremonitionMax = autoPremonitionMaxOn,
+			autoRebuildLuckOut = autoRebuildLuckOutOn,
+			safeTapGuard = safeTapGuardOn,
+		}
+	end
+
+	appMod.onHeyYaStatusChanged = function(fn)
+		if type(fn) == "function" then
+			table.insert(statusListeners, fn)
+		end
+	end
+
+	appMod.isAutoBuildLuckEnabled = function() return autoBuildLuckOn == true end
+	appMod.isAutoPremonitionMaxEnabled = function() return autoPremonitionMaxOn == true end
+	appMod.isAutoRebuildLuckOutEnabled = function() return autoRebuildLuckOutOn == true end
+	appMod.isSafeTapGuardEnabled = function() return safeTapGuardOn == true end
+
+	-- Enable Safe Tap Guard controller hook by default cleanly
+	task.defer(refreshLoopState)
+end)()
+
+--=====================================================================
+-- Hey Ya! Pilot Auto-Pathfind & Attach ("Ctrl" Pilot + Jump Boost)
+--=====================================================================
+;(function()
+	local PathfindingService = game:GetService("PathfindingService")
+
+	local autoPilotOn = false
+	local pilotUseJumpBoostOn = true
+	local selectedUsername = ""
+	local pilotStatusText = "Idle"
+	local pilotToken = 0
+	local pilotListeners = {}
+
+	local activeMoveWorldDir = Vector3.zero
+	local moveHookedControls = nil
+	local dashHookedOrigs = setmetatable({}, { __mode = "k" })
+	local lastPilotToggleAt = 0
+	local lastSpaceAt = 0
+	local lastJumpBoostAt = 0
+	local lastDetachAt = 0
+	local sidestepUntil = 0
+	local sidestepDir = Vector3.zero
+	local wallTurnSign = 0
+	local boostDirUntil = 0
+	local boostDirVec = Vector3.zero
+
+	local currentWaypoints = nil
+	local wpIdx = 2
+	local lastPathAt = 0
+	local lastPathGoal = nil
+	local lastProgressPos = nil
+	local lastProgressAt = 0
+	local pathComputeBusy = false
+
+	local function emitPilotStatus()
+		for _, fn in ipairs(pilotListeners) do
+			pcall(fn)
+		end
+	end
+
+	local function setPilotStatus(msg)
+		if pilotStatusText ~= msg then
+			pilotStatusText = msg
+			emitPilotStatus()
+		end
+	end
+
+	local function getStandModelForPilot()
+		local gameFolder = workspace:FindFirstChild("Game")
+		local standsFolder = gameFolder and gameFolder:FindFirstChild("Stands")
+		local ov = standsFolder and standsFolder:FindFirstChild(LocalPlayer.Name)
+		if ov and ov:IsA("ObjectValue") and ov.Value then
+			return ov.Value
+		end
+		return nil
+	end
+
+	local function getPCAndControls()
+		local char = LocalPlayer.Character
+		local core = char and char:FindFirstChild("Core")
+		local pcMod = core and core:FindFirstChild("PlayerController")
+		local pc = nil
+		if pcMod then
+			local ok, res = pcall(require, pcMod)
+			if ok and type(res) == "table" then pc = res end
+		end
+		local controls = nil
+		local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+		local pmMod = ps and ps:FindFirstChild("PlayerModule")
+		if pmMod then
+			local ok, pm = pcall(require, pmMod)
+			if ok and pm and type(pm.GetControls) == "function" then
+				controls = pm:GetControls()
+			end
+		end
+		return pc, controls
+	end
+
+	local function ensureWindowFocusedForInput()
+		if typeof(getconnections) ~= "function" then return end
+		pcall(function()
+			for _, c in ipairs(getconnections(UserInputService.WindowFocused)) do
+				local fn = c.Function
+				if fn and typeof(islclosure) == "function" and islclosure(fn) then
+					local src = tostring(debug.info(fn, "s"))
+					if src:find("PlayerController") then
+						pcall(fn)
+					end
+				end
+			end
+		end)
+	end
+
+	local function getPilotKeysAndState(pc)
+		if not pc or type(pc.Init) ~= "function" then return nil, nil end
+		if type(getupvalues) ~= "function" then return nil, nil end
+		local ok, keysTbl, stateTbl = pcall(function()
+			local initUp = getupvalues(pc.Init)
+			local u73 = initUp[73]
+			if type(u73) ~= "function" or type(getprotos) ~= "function" then
+				for _, uv in pairs(initUp) do
+					if type(uv) == "function" and type(getprotos) == "function" then
+						for _, p in ipairs(getprotos(uv)) do
+							if type(getconstants) == "function" then
+								local hasJumpCD = false
+								for _, c in ipairs(getconstants(p)) do
+									if c == "JumpCD" then hasJumpCD = true break end
+								end
+								if hasJumpCD then
+									u73 = uv
+									break
+								end
+							end
+						end
+					end
+					if type(u73) == "function" then break end
+				end
+			end
+			if type(u73) ~= "function" then return nil, nil end
+			local u73Up = getupvalues(u73)
+			local st = (type(u73Up[8]) == "table" and u73Up[8].Piloting ~= nil) and u73Up[8] or nil
+			if not st then
+				for _, uv in pairs(u73Up) do
+					if type(uv) == "table" and uv.Piloting ~= nil and uv.Summoned ~= nil then
+						st = uv
+						break
+					end
+				end
+			end
+			local kt = (type(initUp[33]) == "table" and initUp[33] == u73Up[16]) and u73Up[16] or nil
+			if not kt and type(u73Up[16]) == "table" then
+				kt = u73Up[16]
+			end
+			return kt, st
+		end)
+		if ok then return keysTbl, stateTbl end
+		return nil, nil
+	end
+
+	local function installDashHook(pc)
+		if not pc or type(pc.dashSustain) ~= "function" then return end
+		if dashHookedOrigs[pc] then return end
+		local origFn = pc.dashSustain
+		dashHookedOrigs[pc] = origFn
+		pc.dashSustain = function(self, bp, obj, dist, dir, tweenArgs, opt, ...)
+			if autoPilotOn and isInstanceAlive() and os.clock() < boostDirUntil and boostDirVec.Magnitude > 0.01 then
+				local targetDir = boostDirVec.Unit
+				if typeof(dir) == "Vector3" then
+					dir = targetDir
+				end
+				local stand = getStandModelForPilot()
+				local standHrp = stand and stand:FindFirstChild("HumanoidRootPart")
+				local gyro = standHrp and standHrp:FindFirstChild("dashGyro")
+				if gyro and gyro:IsA("BodyGyro") then
+					gyro.CFrame = CFrame.lookAt(standHrp.Position, standHrp.Position + targetDir)
+				end
+			end
+			return origFn(self, bp, obj, dist, dir, tweenArgs, opt, ...)
+		end
+	end
+
+	local function sendSpaceKeyTap(pc)
+		if UserInputService:GetFocusedTextBox() then return end
+		local now = os.clock()
+		if (now - lastSpaceAt) < 0.25 then return end
+		lastSpaceAt = now
+		local keysTbl = select(1, getPilotKeysAndState(pc))
+		if type(keysTbl) == "table" then
+			keysTbl[Enum.KeyCode.Space] = { Key = Enum.KeyCode.Space }
+			task.delay(0.08, function()
+				if type(keysTbl) == "table" then
+					keysTbl[Enum.KeyCode.Space] = nil
+				end
+			end)
+			return
+		end
+		ensureWindowFocusedForInput()
+		if VirtualInputManager then
+			pcall(function()
+				VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+				task.delay(0.06, function()
+					pcall(function()
+						VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+					end)
+				end)
+			end)
+		end
+	end
+
+	local function getAttachedTarget(stand)
+		if not stand then return nil, nil, nil end
+		local pa = stand:FindFirstChild("PilotAttach")
+		if not pa then return nil, nil, nil end
+		local attachedChar = nil
+		local myChar = LocalPlayer.Character
+		for _, part in ipairs({
+			pa:IsA("JointInstance") and pa.Part0 or nil,
+			pa:IsA("JointInstance") and pa.Part1 or nil,
+		}) do
+			if part then
+				local mdl = part:FindFirstAncestorOfClass("Model")
+				if mdl and mdl ~= stand and mdl ~= myChar and mdl:FindFirstChildOfClass("Humanoid") then
+					attachedChar = mdl
+					break
+				end
+			end
+		end
+		local attachedPlr = attachedChar and Players:GetPlayerFromCharacter(attachedChar) or nil
+		return pa, attachedPlr, attachedChar
+	end
+
+	local function installMoveHook(controls)
+		if not controls or type(controls.GetMoveVector) ~= "function" then return end
+		if moveHookedControls == controls and controls.GetMoveVector ~= _G.StandOut_OrigGetMoveVector then
+			return
+		end
+		local baseFn = _G.StandOut_OrigGetMoveVector
+		if type(baseFn) ~= "function" or moveHookedControls ~= controls then
+			baseFn = controls.GetMoveVector
+			_G.StandOut_OrigGetMoveVector = baseFn
+		end
+		moveHookedControls = controls
+		controls.GetMoveVector = function(self)
+			if autoPilotOn and isInstanceAlive() and LocalPlayer.Character and LocalPlayer.Character:GetAttribute("Piloting") == true then
+				if activeMoveWorldDir.Magnitude > 0.01 then
+					local cam = workspace.CurrentCamera
+					local fl = cam and (cam.CFrame.LookVector * Vector3.new(1, 0, 1)) or Vector3.new(0, 0, -1)
+					fl = (fl.Magnitude > 0.001) and fl.Unit or Vector3.new(0, 0, -1)
+					local fr = Vector3.new(-fl.Z, 0, fl.X)
+					local dir = activeMoveWorldDir.Unit
+					return Vector3.new(dir:Dot(fr), 0, -dir:Dot(fl))
+				end
+				return Vector3.zero
+			end
+			return baseFn(self)
+		end
+	end
+
+	local function uninstallMoveHook()
+		activeMoveWorldDir = Vector3.zero
+		if moveHookedControls and type(_G.StandOut_OrigGetMoveVector) == "function" then
+			pcall(function()
+				moveHookedControls.GetMoveVector = _G.StandOut_OrigGetMoveVector
+			end)
+		end
+		moveHookedControls = nil
+		for pcObj, origFn in pairs(dashHookedOrigs) do
+			pcall(function()
+				if pcObj and type(origFn) == "function" then
+					pcObj.dashSustain = origFn
+				end
+			end)
+			dashHookedOrigs[pcObj] = nil
+		end
+	end
+
+	local function getStandFeetY(stand, standHrp, standHum)
+		local col = stand and stand:FindFirstChild("PilotBodyCollider")
+		if col and col:IsA("BasePart") then
+			return math.min(
+				col.Position.Y - col.Size.Y * 0.5,
+				standHrp.Position.Y - ((standHum and standHum.HipHeight or 1.32) + standHrp.Size.Y * 0.5)
+			)
+		end
+		return standHrp.Position.Y - ((standHum and standHum.HipHeight or 1.32) + standHrp.Size.Y * 0.5)
+	end
+
+	-- Multi-height obstacle sweep: stepHeyYaCurb climbs <= 0.85 studs automatically, so
+	-- checking [feetY + 0.92 .. feetY + 3.05] catches BOTH short impassable curbs/rocks AND tall walls.
+	local function probeCorridor(standPos, feetY, dirUnit, maxDist, rayParams)
+		local dFlat = Vector3.new(dirUnit.X, 0, dirUnit.Z)
+		if dFlat.Magnitude <= 0.001 or maxDist <= 0.05 then return false, maxDist end
+		dFlat = dFlat.Unit
+		local boxSize = Vector3.new(1.25, 2.05, 0.35)
+		local origin = Vector3.new(standPos.X, feetY + 1.98, standPos.Z)
+		local cf = CFrame.lookAt(origin, origin + dFlat)
+		local hit = workspace:Blockcast(cf, boxSize, dFlat * maxDist, rayParams)
+		if not hit then
+			return false, maxDist
+		end
+		-- Ignore gentle walkable ramps/floors (Normal.Y >= 0.70), then re-verify torso & head rays
+		if hit.Normal.Y >= 0.70 then
+			local minHit = maxDist
+			for _, hOff in ipairs({1.75, 2.75}) do
+				local rOrigin = Vector3.new(standPos.X, feetY + hOff, standPos.Z)
+				local rHit = workspace:Raycast(rOrigin, dFlat * maxDist, rayParams)
+				if rHit and rHit.Normal.Y < 0.70 and rHit.Distance < minHit then
+					minHit = rHit.Distance
+				end
+			end
+			if minHit < maxDist then
+				return true, minHit
+			end
+			return false, maxDist
+		end
+		return true, hit.Distance
+	end
+
+	local function makeWorldRayParams(char, stand, targetChar)
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		local ignoreList = {}
+		if char then table.insert(ignoreList, char) end
+		if stand then table.insert(ignoreList, stand) end
+		if targetChar then table.insert(ignoreList, targetChar) end
+		local gFolder = workspace:FindFirstChild("Game")
+		if gFolder then
+			for _, fn in ipairs({"Players", "Stands", "Effects"}) do
+				local sub = gFolder:FindFirstChild(fn)
+				if sub then table.insert(ignoreList, sub) end
+			end
+		end
+		rp.FilterDescendantsInstances = ignoreList
+		rp.RespectCanCollide = true
+		rp.IgnoreWater = true
+		return rp
+	end
+
+	local function avoidOtherPlayers(standPos, baseDir, targetPlayer)
+		local totalAvoid = Vector3.zero
+		local dirFlat = Vector3.new(baseDir.X, 0, baseDir.Z)
+		local dirUnit = (dirFlat.Magnitude > 0.001) and dirFlat.Unit or Vector3.new(0, 0, -1)
+
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and plr ~= targetPlayer then
+				local pChar = plr.Character
+				local pHrp = pChar and pChar:FindFirstChild("HumanoidRootPart")
+				if pHrp then
+					local delta = standPos - pHrp.Position
+					local dy = math.abs(delta.Y)
+					local flat = Vector3.new(delta.X, 0, delta.Z)
+					local dist = flat.Magnitude
+					if dy < 6.5 and dist < 6.5 and dist > 0.01 then
+						local away = flat.Unit
+						local w = (6.5 - dist) / 6.5
+						totalAvoid += away * (w * 1.45)
+						-- If bystander is directly ahead, add lateral sidestep so we curve cleanly around them
+						if dirUnit:Dot(-away) > 0.55 then
+							local side = Vector3.new(-away.Z, 0, away.X)
+							if side:Dot(dirUnit) < 0 then side = -side end
+							totalAvoid += side * (w * 1.25)
+						end
+					end
+				end
+			end
+		end
+		return totalAvoid
+	end
+
+	local function hasOtherPlayerInForwardCone(standPos, dir, targetPlayer, maxDist)
+		local dUnit = Vector3.new(dir.X, 0, dir.Z)
+		if dUnit.Magnitude <= 0.001 then return false end
+		dUnit = dUnit.Unit
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and plr ~= targetPlayer then
+				local pChar = plr.Character
+				local pHrp = pChar and pChar:FindFirstChild("HumanoidRootPart")
+				if pHrp then
+					local toP = Vector3.new(pHrp.Position.X - standPos.X, 0, pHrp.Position.Z - standPos.Z)
+					local d = toP.Magnitude
+					if d < maxDist and d > 0.01 and math.abs(pHrp.Position.Y - standPos.Y) < 6 then
+						if dUnit:Dot(toP.Unit) > 0.65 then
+							return true
+						end
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	local function steerAroundWalls(standPos, feetY, desiredDir, rayParams)
+		local dFlat = Vector3.new(desiredDir.X, 0, desiredDir.Z)
+		if dFlat.Magnitude <= 0.001 then return Vector3.zero, false end
+		dFlat = dFlat.Unit
+		local blocked, fwdDist = probeCorridor(standPos, feetY, dFlat, 5.2, rayParams)
+		if not blocked then
+			wallTurnSign = 0
+			return dFlat, false
+		end
+
+		local bestClearDir = nil
+		local bestClearScore = -1e9
+		local bestEscapeDir = dFlat
+		local bestEscapeDist = fwdDist
+
+		local baseAngles = {28, -28, 52, -52, 78, -78, 105, -105, 135, -135, 175}
+		for _, deg in ipairs(baseAngles) do
+			local cand = (CFrame.Angles(0, math.rad(deg), 0):VectorToWorldSpace(dFlat)).Unit
+			local b, cDist = probeCorridor(standPos, feetY, cand, 6.5, rayParams)
+			local s = (deg > 0) and 1 or -1
+			local turnBonus = (wallTurnSign ~= 0 and s == wallTurnSign) and 0.45 or 0
+			if not b then
+				local score = cand:Dot(dFlat) + turnBonus
+				if score > bestClearScore then
+					bestClearScore = score
+					bestClearDir = cand
+				end
+			elseif cDist > bestEscapeDist then
+				bestEscapeDist = cDist
+				bestEscapeDir = cand
+			end
+		end
+
+		if bestClearDir then
+			local cross = dFlat:Cross(bestClearDir).Y
+			if math.abs(cross) > 0.05 then
+				wallTurnSign = (cross >= 0) and 1 or -1
+			end
+			return bestClearDir, true
+		end
+		return bestEscapeDir, true
+	end
+
+	local function computePathAsync(startPos, goalPos)
+		if pathComputeBusy then return end
+		pathComputeBusy = true
+		task.spawn(function()
+			local path = PathfindingService:CreatePath({
+				AgentRadius = 1.15,
+				AgentHeight = 2.6,
+				AgentCanJump = false,
+				WaypointSpacing = 2.5,
+			})
+			local ok = pcall(function()
+				path:ComputeAsync(startPos, goalPos)
+			end)
+			if ok and (path.Status == Enum.PathStatus.Success or path.Status == Enum.PathStatus.ClosestNoPath) then
+				local wps = path:GetWaypoints()
+				if #wps >= 2 then
+					currentWaypoints = wps
+					wpIdx = 2
+					lastPathGoal = goalPos
+				elseif #wps == 1 then
+					currentWaypoints = wps
+					wpIdx = 1
+					lastPathGoal = goalPos
+				end
+			end
+			lastPathAt = os.clock()
+			pathComputeBusy = false
+		end)
+	end
+
+	local function stopPilotFollow()
+		autoPilotOn = false
+		pilotToken += 1
+		uninstallMoveHook()
+		currentWaypoints = nil
+		lastPathGoal = nil
+		boostDirUntil = 0
+		sidestepUntil = 0
+		wallTurnSign = 0
+		local char = LocalPlayer.Character
+		if char and char:GetAttribute("ActivePiloting") == true then
+			local pc = getPCAndControls()
+			if pc and type(pc.pilot) == "function" then
+				pcall(function() pc:pilot() end)
+			end
+		end
+		setPilotStatus("Idle")
+	end
+
+	appMod.togglePilotTarget = function(state)
+		autoPilotOn = (state == true)
+		pilotToken += 1
+		local myToken = pilotToken
+
+		if not autoPilotOn then
+			stopPilotFollow()
+			return
+		end
+
+		_G.StandOut_CleanupPilot = function()
+			if appMod.togglePilotTarget then
+				appMod.togglePilotTarget(false)
+			else
+				uninstallMoveHook()
+			end
+		end
+
+		currentWaypoints = nil
+		wpIdx = 2
+		lastPathAt = 0
+		lastProgressPos = nil
+		lastProgressAt = os.clock()
+
+		task.spawn(function()
+			while autoPilotOn and pilotToken == myToken and isInstanceAlive() do
+				local now = os.clock()
+				local char = LocalPlayer.Character
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				local stand = getStandModelForPilot()
+				local standHrp = stand and stand:FindFirstChild("HumanoidRootPart")
+				local standHum = stand and stand:FindFirstChildOfClass("Humanoid")
+
+				if not char or not hum or hum.Health <= 0 or char:GetAttribute("CombatLifeEnded") == true then
+					activeMoveWorldDir = Vector3.zero
+					setPilotStatus("Waiting for character...")
+					task.wait(0.3)
+					continue
+				end
+
+				if char:GetAttribute("Summoned") ~= true or not stand or not standHrp or not standHum then
+					activeMoveWorldDir = Vector3.zero
+					setPilotStatus("Hey Ya! must be summoned")
+					task.wait(0.3)
+					continue
+				end
+
+				local targetPlr = (selectedUsername ~= "" and selectedUsername ~= "(None)")
+					and Players:FindFirstChild(selectedUsername) or nil
+				if not targetPlr or targetPlr == LocalPlayer then
+					activeMoveWorldDir = Vector3.zero
+					setPilotStatus("Select a target username")
+					task.wait(0.3)
+					continue
+				end
+
+				local tChar = targetPlr.Character
+				local tHrp = tChar and tChar:FindFirstChild("HumanoidRootPart")
+				local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
+				if not tChar or not tHrp or not tHum or tHum.Health <= 0 then
+					activeMoveWorldDir = Vector3.zero
+					setPilotStatus("Waiting for " .. targetPlr.Name .. " to spawn...")
+					task.wait(0.3)
+					continue
+				end
+
+				local pc, controls = getPCAndControls()
+				if controls then
+					installMoveHook(controls)
+				end
+				if pc then
+					installDashHook(pc)
+				end
+
+				-- 1. Enable Pilot automatically if not actively piloting yet
+				if char:GetAttribute("ActivePiloting") ~= true then
+					activeMoveWorldDir = Vector3.zero
+					setPilotStatus("Enabling Pilot...")
+					if pc and type(pc.pilot) == "function" and (now - lastPilotToggleAt) >= 0.95 then
+						lastPilotToggleAt = now
+						pcall(function() pc:pilot() end)
+					end
+					task.wait(0.15)
+					continue
+				end
+
+				if standHum.PlatformStand == true then
+					activeMoveWorldDir = Vector3.zero
+					task.wait(0.08)
+					continue
+				end
+
+				-- 2. Check PilotAttach: attached to target OR attached to wrong person!
+				local pa, attachedPlr, attachedModel = getAttachedTarget(stand)
+				if pa then
+					activeMoveWorldDir = Vector3.zero
+					if attachedPlr == targetPlr then
+						setPilotStatus("Attached to " .. targetPlr.Name .. "!")
+						task.wait(0.2)
+						continue
+					else
+						local who = attachedPlr and attachedPlr.Name or (attachedModel and attachedModel.Name or "someone")
+						setPilotStatus("Detaching from " .. who .. "...")
+						if (now - lastDetachAt) >= 0.45 then
+							lastDetachAt = now
+							-- Press Space keybind via PlayerController input state to jump off wrong person cleanly!
+							sendSpaceKeyTap(pc)
+							-- Fallback if attach doesn't clear quickly
+							task.delay(0.32, function()
+								if autoPilotOn and pilotToken == myToken and isInstanceAlive() then
+									local stillPa, stillPlr = getAttachedTarget(stand)
+									if stillPa and stillPlr ~= targetPlr and pc and type(pc.requestHeyYaDetach) == "function" then
+										pcall(function() pc:requestHeyYaDetach() end)
+									end
+								end
+							end)
+						end
+						if attachedModel and attachedModel:FindFirstChild("HumanoidRootPart") then
+							local away = standHrp.Position - attachedModel.HumanoidRootPart.Position
+							local awayFlat = Vector3.new(away.X, 0, away.Z)
+							sidestepDir = (awayFlat.Magnitude > 0.01) and awayFlat.Unit or Vector3.new(1, 0, 0)
+							sidestepUntil = now + 0.45
+						end
+						task.wait(0.12)
+						continue
+					end
+				end
+
+				local standPos = standHrp.Position
+				local feetY = getStandFeetY(stand, standHrp, standHum)
+				local targetPos = tHrp.Position
+				local totalDist = (targetPos - standPos).Magnitude
+				local rayParams = makeWorldRayParams(char, stand, tChar)
+
+				-- 3. Pathfinding or Direct Line-of-Sight approach (using multi-height corridor check)
+				local goalPoint = targetPos
+				local directSight = false
+				local flatTargetVec = Vector3.new(targetPos.X - standPos.X, 0, targetPos.Z - standPos.Z)
+				if totalDist <= 22 and flatTargetVec.Magnitude > 0.5 then
+					local blocked = probeCorridor(standPos, feetY, flatTargetVec.Unit, math.max(flatTargetVec.Magnitude - 1.2, 0.5), rayParams)
+					if not blocked then
+						directSight = true
+					end
+				end
+
+				if not directSight then
+					local needRecompute = (currentWaypoints == nil)
+						or ((now - lastPathAt) >= 0.55)
+						or (lastPathGoal ~= nil and (targetPos - lastPathGoal).Magnitude > 6.0)
+						or (wpIdx > #(currentWaypoints or {}))
+
+					-- Stuck check: pick an open escape sidestep & recompute (do NOT boost blindly into walls)
+					if not lastProgressPos then
+						lastProgressPos = standPos
+						lastProgressAt = now
+					elseif (now - lastProgressAt) >= 0.7 then
+						local isDashing = standHrp:FindFirstChild("dashVelocity") ~= nil
+						if not isDashing and (standPos - lastProgressPos).Magnitude < 1.1 then
+							needRecompute = true
+							currentWaypoints = nil
+							local toTgt = (flatTargetVec.Magnitude > 0.01) and flatTargetVec.Unit or Vector3.new(0, 0, -1)
+							local bestEsc, bestEscDist = nil, 0
+							for _, deg in ipairs({90, -90, 125, -125, 160}) do
+								local cand = (CFrame.Angles(0, math.rad(deg), 0):VectorToWorldSpace(toTgt)).Unit
+								local b, d = probeCorridor(standPos, feetY, cand, 7.0, rayParams)
+								if not b then
+									bestEsc = cand
+									break
+								elseif d > bestEscDist then
+									bestEscDist = d
+									bestEsc = cand
+								end
+							end
+							if bestEsc then
+								sidestepDir = bestEsc
+								sidestepUntil = now + 0.65
+							end
+						end
+						lastProgressPos = standPos
+						lastProgressAt = now
+					end
+
+					if needRecompute and not pathComputeBusy then
+						computePathAsync(standPos, targetPos)
+					end
+
+					if currentWaypoints and #currentWaypoints > 0 then
+						while wpIdx <= #currentWaypoints do
+							local wp = currentWaypoints[wpIdx]
+							local flatD = Vector3.new(wp.Position.X - standPos.X, 0, wp.Position.Z - standPos.Z).Magnitude
+							local dy = math.abs(wp.Position.Y - standPos.Y)
+							if flatD < 2.6 and dy < 5.5 then
+								wpIdx += 1
+							else
+								break
+							end
+						end
+						local activeWp = currentWaypoints[math.min(wpIdx, #currentWaypoints)]
+						if activeWp then
+							goalPoint = activeWp.Position
+						end
+					end
+				end
+
+				-- 4. Compute steer vector + bystander avoidance + multi-height wall slide
+				local toGoal = Vector3.new(goalPoint.X - standPos.X, 0, goalPoint.Z - standPos.Z)
+				local desiredDir = (toGoal.Magnitude > 0.01) and toGoal.Unit or Vector3.zero
+
+				if now < sidestepUntil and sidestepDir.Magnitude > 0.01 then
+					desiredDir = (desiredDir * 0.35 + sidestepDir * 1.4).Unit
+				end
+
+				local avoidVec = avoidOtherPlayers(standPos, desiredDir, targetPlr)
+				if avoidVec.Magnitude > 0.01 then
+					desiredDir = (desiredDir + avoidVec).Unit
+				end
+
+				local steeredDir, wallHit = steerAroundWalls(standPos, feetY, desiredDir, rayParams)
+				if wallHit and (now - lastPathAt) >= 0.35 and not pathComputeBusy then
+					computePathAsync(standPos, targetPos)
+				end
+
+				activeMoveWorldDir = steeredDir
+
+				-- 5. Hey Ya! Pilot Jump Boost along steeredDir (camera untouched!) when corridor is clear >= 25 studs
+				local _, stTbl = getPilotKeysAndState(pc)
+				local onJumpCD = (stTbl and stTbl.JumpCD == true) or (standHrp:FindFirstChild("dashVelocity") ~= nil)
+				if pilotUseJumpBoostOn and steeredDir.Magnitude > 0.01 and not onJumpCD and (now - lastJumpBoostAt) >= 1.25 and totalDist >= 16 and not wallHit and now >= sidestepUntil then
+					local blockedBoost = probeCorridor(standPos, feetY, steeredDir, 25, rayParams)
+					if not blockedBoost and not hasOtherPlayerInForwardCone(standPos, steeredDir, targetPlr, 9.0) then
+						lastJumpBoostAt = now
+						boostDirVec = steeredDir
+						boostDirUntil = now + 1.0
+						sendSpaceKeyTap(pc)
+					end
+				end
+
+				setPilotStatus(string.format("Piloting -> %s (%d studs)", targetPlr.Name, math.floor(totalDist + 0.5)))
+				task.wait(0.08)
+			end
+			if pilotToken == myToken then
+				uninstallMoveHook()
+			end
+		end)
+	end
+
+	appMod.setPilotTargetUsername = function(name)
+		selectedUsername = tostring(name or "")
+		if selectedUsername == "(None)" then selectedUsername = "" end
+		currentWaypoints = nil
+		lastPathGoal = nil
+		emitPilotStatus()
+	end
+
+	appMod.getPilotTargetUsername = function()
+		return selectedUsername
+	end
+
+	appMod.togglePilotJumpBoost = function(state)
+		pilotUseJumpBoostOn = (state ~= false)
+		emitPilotStatus()
+	end
+
+	appMod.isPilotTargetEnabled = function() return autoPilotOn == true end
+	appMod.isPilotJumpBoostEnabled = function() return pilotUseJumpBoostOn == true end
+	appMod.getPilotFollowStatus = function() return pilotStatusText end
+
+	appMod.onPilotStatusChanged = function(fn)
+		if type(fn) == "function" then
+			table.insert(pilotListeners, fn)
+		end
+	end
+end)()
+
+--=====================================================================
+-- Hey Ya! Panel: D'Arby Stand Storage Switcher (Auto-Sync & Swap)
+--=====================================================================
+;(function()
+	local DARBY_FALLBACK_POS = Vector3.new(-1026, 20, 2257)
+	local storageListeners = {}
+	local swapBusy = false
+	local storageStatusText = "Ready (Click Sync or any slot)"
+	local cachedState = nil -- { Stand = string, Unlocked = {}, Tokens = {}, Out = {}, LastSync = number }
+
+	local function emitStorageChanged()
+		for _, fn in ipairs(storageListeners) do
+			pcall(fn)
+		end
+	end
+
+	local function setStorageStatus(msg)
+		storageStatusText = tostring(msg or "")
+		emitStorageChanged()
+	end
+
+	local function getCurrentStandName()
+		local data = LocalPlayer:FindFirstChild("Data")
+		local st = data and data:FindFirstChild("Stand")
+		return st and tostring(st.Value or "") or ""
+	end
+
+	local function updateCachedState(stTable)
+		if type(stTable) ~= "table" then return end
+		local tokens = type(stTable.Tokens) == "table" and stTable.Tokens or {}
+		local unlocked = type(stTable.Unlocked) == "table" and stTable.Unlocked or {}
+		local out = type(stTable.Out) == "table" and stTable.Out or {}
+		local count = math.max(#tokens, #unlocked, 6)
+		local cleanTokens, cleanUnlocked, cleanOut = {}, {}, {}
+		for i = 1, count do
+			cleanTokens[i] = tostring(tokens[i] or "")
+			cleanUnlocked[i] = (unlocked[i] == true)
+			cleanOut[i] = (out[i] == true or (type(out[i]) == "string" and out[i] ~= ""))
+		end
+		cachedState = {
+			Stand = tostring(stTable.Stand or getCurrentStandName()),
+			Tokens = cleanTokens,
+			Unlocked = cleanUnlocked,
+			Out = cleanOut,
+			LastSync = os.clock(),
+		}
+		emitStorageChanged()
+	end
+
+	local function computeSlotAction(unlocked, tokenStand, curStand, isOut)
+		if not unlocked then return nil end
+		if isOut then return "Return" end
+		if tokenStand == "" then
+			if curStand ~= "" then return "Store" end
+			return nil
+		end
+		if curStand == "" then return "Retrieve" end
+		return "Swap"
+	end
+
+	local function bindStandDataWatcher()
+		local remFolder = ReplicatedStorage:FindFirstChild("Remotes")
+		local ssRem = remFolder and remFolder:FindFirstChild("StandStorage")
+		if ssRem and ssRem:IsA("RemoteEvent") then
+			ssRem.OnClientEvent:Connect(function(ev, payload)
+				if not isInstanceAlive() then return end
+				if type(payload) == "table" and type(payload.State) == "table" then
+					updateCachedState(payload.State)
+				end
+			end)
+		end
+
+		local function watchStandValue(dataFolder)
+			local stVal = dataFolder and (dataFolder:FindFirstChild("Stand") or dataFolder:WaitForChild("Stand", 10))
+			if stVal and stVal:IsA("StringValue") then
+				stVal:GetPropertyChangedSignal("Value"):Connect(function()
+					if not isInstanceAlive() then return end
+					if cachedState then
+						cachedState.Stand = tostring(stVal.Value or "")
+					end
+					emitStorageChanged()
+				end)
+			end
+		end
+
+		local dataFolder = LocalPlayer:FindFirstChild("Data")
+		if dataFolder then
+			task.spawn(watchStandValue, dataFolder)
+		else
+			LocalPlayer.ChildAdded:Connect(function(ch)
+				if ch.Name == "Data" and isInstanceAlive() then
+					watchStandValue(ch)
+				end
+			end)
+		end
+	end
+	bindStandDataWatcher()
+
+	local function findDarbyPrompt()
+		local gameFolder = workspace:FindFirstChild("Game")
+		local npcs = gameFolder and gameFolder:FindFirstChild("NPCs")
+		local darby = npcs and npcs:FindFirstChild("Darby")
+		local dHrp = darby and darby:FindFirstChild("HumanoidRootPart")
+		local pp = dHrp and dHrp:FindFirstChild("StandStorageOpen")
+		return darby, dHrp, pp
+	end
+
+	local function runStandStorageAction(targetSlotIdx)
+		if swapBusy then
+			return false, "Stand switcher is busy."
+		end
+		swapBusy = true
+
+		local ok, err = pcall(function()
+			local remFolder = ReplicatedStorage:FindFirstChild("Remotes")
+			local ssRem = remFolder and remFolder:FindFirstChild("StandStorage")
+			if not ssRem then
+				setStorageStatus("StandStorage remote missing")
+				return
+			end
+
+			local char = LocalPlayer.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if not char or not hrp or not hum or hum.Health <= 0 then
+				setStorageStatus("Character not ready")
+				return
+			end
+
+			if appMod.isPilotTargetEnabled and appMod.isPilotTargetEnabled() then
+				appMod.togglePilotTarget(false)
+			end
+			if char:GetAttribute("ActivePiloting") == true then
+				local core = char:FindFirstChild("Core")
+				local pcMod = core and core:FindFirstChild("PlayerController")
+				local okPc, pc = pcall(require, pcMod)
+				if okPc and type(pc) == "table" and type(pc.pilot) == "function" then
+					pcall(function() pc:pilot() end)
+					task.wait(0.25)
+				end
+			end
+
+			local savedCF = nil
+			local darby, dHrp, pp = findDarbyPrompt()
+			if not dHrp or not pp then
+				setStorageStatus("Teleporting near D'Arby...")
+				savedCF = hrp.CFrame
+				teleportToPosition(DARBY_FALLBACK_POS, true)
+				local tStream = os.clock()
+				while (os.clock() - tStream) < 3.0 do
+					darby, dHrp, pp = findDarbyPrompt()
+					if dHrp and pp then break end
+					task.wait(0.1)
+				end
+				hrp.Anchored = false
+			end
+
+			if not dHrp or not pp then
+				setStorageStatus("D'Arby NPC not found")
+				if savedCF then
+					teleportToCFrame(savedCF, false)
+				end
+				return
+			end
+
+			if (hrp.Position - dHrp.Position).Magnitude > 8.5 then
+				savedCF = savedCF or hrp.CFrame
+				setStorageStatus("Moving to D'Arby...")
+				local standOffCF = dHrp.CFrame * CFrame.new(0, 0, -4.5)
+				teleportToCFrame(CFrame.lookAt(standOffCF.Position, dHrp.Position), false)
+				task.wait(0.16)
+			end
+
+			-- Suppress D'Arby camera/HUD cutscene during silent read/swap
+			local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+			local corePS = ps and ps:FindFirstChild("Core")
+			local ssModScript = corePS and corePS:FindFirstChild("StandStorage")
+			local okMod, ssMod = pcall(require, ssModScript)
+			local origStart = (okMod and type(ssMod) == "table") and ssMod.Start or nil
+			if origStart then
+				ssMod.Start = function() end
+			end
+
+			local gotOpen = false
+			local gotStateUpdate = false
+			local evConn = ssRem.OnClientEvent:Connect(function(ev, payload)
+				if type(payload) == "table" and type(payload.State) == "table" then
+					updateCachedState(payload.State)
+					if ev == "Open" then
+						gotOpen = true
+					elseif ev == "State" or ev == "Result" then
+						gotStateUpdate = true
+					end
+				end
+			end)
+
+			setStorageStatus(targetSlotIdx and ("Opening slot " .. tostring(targetSlotIdx) .. "...") or "Syncing slots from D'Arby...")
+			pp.Enabled = true
+			pcall(function() pp:InputHoldBegin() end)
+			task.wait((tonumber(pp.HoldDuration) or 1) + 0.14)
+			pcall(function() pp:InputHoldEnd() end)
+
+			local tOpen = os.clock()
+			while not gotOpen and (os.clock() - tOpen) < 2.8 do
+				task.wait(0.05)
+			end
+
+			if not gotOpen then
+				pcall(function() evConn:Disconnect() end)
+				if origStart then ssMod.Start = origStart end
+				setStorageStatus("D'Arby prompt timed out (try closer)")
+				if savedCF then
+					task.wait(0.05)
+					teleportToCFrame(savedCF, false)
+				end
+				return
+			end
+
+			if targetSlotIdx and cachedState then
+				local i = tonumber(targetSlotIdx)
+				local unlocked = i and cachedState.Unlocked[i] == true
+				local tok = i and tostring(cachedState.Tokens[i] or "") or ""
+				local cur = getCurrentStandName()
+				local isOut = i and cachedState.Out[i] == true
+				local action = computeSlotAction(unlocked, tok, cur, isOut)
+				if action then
+					gotStateUpdate = false
+					local prevStand = cur
+					setStorageStatus((action == "Swap" and ("Switching to " .. tok .. "...")) or (action .. " slot " .. tostring(i) .. "..."))
+					ssRem:FireServer(action, i)
+					local tAct = os.clock()
+					while not gotStateUpdate and getCurrentStandName() == prevStand and (os.clock() - tAct) < 2.5 do
+						task.wait(0.05)
+					end
+					task.wait(0.08)
+					local nowStand = getCurrentStandName()
+					setStorageStatus(nowStand ~= "" and ("Equipped: " .. nowStand) or "Stand stored")
+				else
+					setStorageStatus("Slot " .. tostring(targetSlotIdx) .. " unavailable")
+				end
+			else
+				local n = 0
+				if cachedState then
+					for idx, u in ipairs(cachedState.Unlocked) do
+						if u then n += 1 end
+					end
+				end
+				setStorageStatus(string.format("Synced %d stand slot%s", n, n == 1 and "" or "s"))
+			end
+
+			pcall(function() ssRem:FireServer("Close") end)
+			task.wait(0.08)
+			pcall(function() evConn:Disconnect() end)
+			if origStart then ssMod.Start = origStart end
+
+			if savedCF then
+				teleportToCFrame(savedCF, false)
+			end
+		end)
+
+		swapBusy = false
+		if not ok then
+			setStorageStatus("Error: " .. tostring(err))
+		end
+		emitStorageChanged()
+		return ok
+	end
+
+	appMod.refreshStandStorageSlots = function(silentIfFar)
+		if swapBusy then return false end
+		if silentIfFar then
+			local char = LocalPlayer.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local _, dHrp, pp = findDarbyPrompt()
+			if not hrp or not dHrp or not pp or (hrp.Position - dHrp.Position).Magnitude > 10 then
+				return false
+			end
+		end
+		task.spawn(function()
+			runStandStorageAction(nil)
+		end)
+		return true
+	end
+
+	appMod.swapStandSlot = function(slotIdx)
+		if swapBusy then return false end
+		task.spawn(function()
+			runStandStorageAction(slotIdx)
+		end)
+		return true
+	end
+
+	appMod.getStandStorageSnapshot = function()
+		local slots = {}
+		if cachedState then
+			for i, isUnlocked in ipairs(cachedState.Unlocked) do
+				if isUnlocked then
+					table.insert(slots, {
+						index = i,
+						stand = tostring(cachedState.Tokens[i] or ""),
+						out = cachedState.Out[i] == true,
+					})
+				end
+			end
+		end
+		return {
+			synced = cachedState ~= nil,
+			busy = swapBusy,
+			equipped = getCurrentStandName(),
+			slots = slots,
+			status = storageStatusText,
+		}
+	end
+
+	appMod.onStandStorageChanged = function(fn)
+		if type(fn) == "function" then
+			table.insert(storageListeners, fn)
+		end
 	end
 end)()
 
@@ -3608,16 +5451,25 @@ local function getPlayerController()
 	end
 
 	local u69 = extractInternalState(pc)
-	if u69 and not rawget(u69, "_standOutSendCombatWrapped") then
-		local origSend = rawget(u69, "sendCombat")
-		if type(origSend) == "function" then
+	if u69 then
+		local baseSend = rawget(u69, "_standOutOrigSendCombat") or rawget(u69, "sendCombat")
+		if type(baseSend) == "function" and rawget(u69, "_standOutSendCombatVer") ~= 2 then
+			rawset(u69, "_standOutOrigSendCombat", baseSend)
 			rawset(u69, "_standOutSendCombatWrapped", true)
+			rawset(u69, "_standOutSendCombatVer", 2)
 			rawset(u69, "sendCombat", function(a1, ...)
+				local flt = _G.StandOut_FilterSendCombat
+				if type(flt) == "function" then
+					local okF, blocked = pcall(flt, a1, ...)
+					if okF and blocked == true then
+						return
+					end
+				end
 				local cb = _G.StandOut_OnSendCombat
 				if type(cb) == "function" then
 					pcall(cb, a1, ...)
 				end
-				return origSend(a1, ...)
+				return baseSend(a1, ...)
 			end)
 		end
 	end
@@ -3628,6 +5480,7 @@ local function getPlayerController()
 	getMeleeRemote(u69)
 	return pc, u69
 end
+appMod.wrapPlayerController = getPlayerController
 
 local function _fireKeypressStr()
 	if typeof(keypress) ~= "function" or typeof(keyrelease) ~= "function" then return end
@@ -4756,25 +6609,27 @@ end)
 -- tab configs
 --=====================================================================
 tabs = {
-	{ name = "Items", emptyText = "No items spawned", autoHighlight = false, notify = true,
+	{ name = "Items", emptyText = "No items spawned", autoHighlight = false, notify = true, group = "World",
 		getContainer = function() local g = workspace:FindFirstChild("Game"); return g and g:FindFirstChild("SpawnedItems") end, },
-	{ name = "Supplies", emptyText = "No supplies spawned", autoHighlight = false, notify = true,
+	{ name = "Supplies", emptyText = "No supplies spawned", autoHighlight = false, notify = true, group = "World",
 		getContainer = function() local g = workspace:FindFirstChild("Game"); local gar = g and g:FindFirstChild("Gardening"); return gar and gar:FindFirstChild("Foraging") end, },
-	{ name = "Cases", emptyText = "No cases found.", autoHighlight = false, notify = true,
+	{ name = "Cases", emptyText = "No cases found.", autoHighlight = false, notify = true, group = "World",
 		getContainer = function() return caseBeaconFolder end, },
-	{ name = "Teleports", emptyText = "No teleports available.", autoHighlight = false, notify = false,
+	{ name = "Teleports", emptyText = "No teleports available.", autoHighlight = false, notify = false, group = "World",
 		getContainer = function() return teleportBeaconFolder end, },
-	{ name = "Scrap Barges", emptyText = "No scrap barges found.", autoHighlight = false, notify = false,
+	{ name = "Scrap Barges", emptyText = "No scrap barges found.", autoHighlight = false, notify = false, group = "World",
 		getContainer = function() return scrapBeaconFolder end, },
-	{ name = "World Events", emptyText = "No world event drops found.", autoHighlight = false, notify = true,
+	{ name = "World Events", emptyText = "No world event drops found.", autoHighlight = false, notify = true, group = "World",
 		getContainer = function() local g = workspace:FindFirstChild("Game"); return g and g:FindFirstChild("WorldEventDrops") end, },
-	{ name = "Events", emptyText = "No seasonal events active.", autoHighlight = false, hasAutoHighlightToggle = true, isEventsTab = true, notify = true,
+	{ name = "Events", emptyText = "No seasonal events active.", autoHighlight = false, hasAutoHighlightToggle = true, isEventsTab = true, notify = true, group = "World",
 		getContainer = function() return appMod.getEventContainer and appMod.getEventContainer() or nil end, },
-	{ name = "Raids", isRaids = true, isCustom = true, },
-	{ name = "Auto Farm", isAutoFarm = true, isCustom = true, },
-	{ name = "Notifications", isNotifications = true, isCustom = true, },
-	{ name = "Miscellaneous", isMisc = true, isCustom = true, },
-	{ name = "Configs", isConfigs = true, isCustom = true, },
+	{ name = "Auto Farm", isAutoFarm = true, isCustom = true, group = "Farming", },
+	{ name = "Bosses", isBosses = true, isAutoFarm = true, isCustom = true, group = "Farming", },
+	{ name = "Eliminations", isElims = true, isAutoFarm = true, isCustom = true, group = "Farming", },
+	{ name = "Raids", isRaids = true, isCustom = true, group = "Farming", },
+	{ name = "Miscellaneous", isMisc = true, isCustom = true, group = "System", },
+	{ name = "Notifications", isNotifications = true, isCustom = true, group = "System", },
+	{ name = "Configs", isConfigs = true, isCustom = true, group = "System", },
 }
 
 appMod.buildTabBtn = function(tab, index, parentFrame)
@@ -4811,7 +6666,8 @@ appMod.buildTabBtn = function(tab, index, parentFrame)
 
 	btn.MouseEnter:Connect(function()
 		if activeTab ~= tab then
-			btn.BackgroundTransparency = 0.45
+			btn.BackgroundColor3 = C_PANEL
+			btn.BackgroundTransparency = 0
 		end
 	end)
 	btn.MouseLeave:Connect(function()
@@ -4833,7 +6689,7 @@ appMod.buildTabBody = function(tab, parentFrame)
 	local toggleBar = Instance.new("Frame")
 	toggleBar.Size = UDim2.new(1, 0, 0, 36)
 	toggleBar.BackgroundColor3 = C_HEADER
-	toggleBar.BackgroundTransparency = 0.25
+	toggleBar.BackgroundTransparency = 0
 	toggleBar.BorderSizePixel = 0
 	toggleBar.Parent = body
 
@@ -5023,7 +6879,7 @@ appMod.buildMiscBody = function(tab, parentFrame)
 
 	local miscSpacer = Instance.new("Frame")
 	miscSpacer.BackgroundTransparency = 1
-	miscSpacer.Position = UDim2.fromOffset(0, 536)
+	miscSpacer.Position = UDim2.fromOffset(0, 580)
 	miscSpacer.Size = UDim2.new(1, 0, 0, 14)
 	miscSpacer.Parent = body
 
@@ -5049,7 +6905,7 @@ appMod.buildMiscBody = function(tab, parentFrame)
 		if appMod.esp then appMod.esp.showDistance = state end
 	end, true)
 
-	configControls.camNoclip = buildToggle(body, "Camera Noclip (Through Walls)", 106, true, function(state)
+	configControls.camNoclip = buildToggle(body, "Camera Noclip", 106, true, function(state)
 		if appMod.toggleCameraNoclip then appMod.toggleCameraNoclip(state) end
 	end, true)
 	if appMod.toggleCameraNoclip then appMod.toggleCameraNoclip(true) end
@@ -5063,7 +6919,7 @@ appMod.buildMiscBody = function(tab, parentFrame)
 	end, true)
 	if appMod.toggleRemoveManhattanBlind then appMod.toggleRemoveManhattanBlind(true) end
 
-	configControls.unlockZoom = buildToggle(body, "Unlock Zoom (All the Way In/Out)", 214, false, function(state)
+	configControls.unlockZoom = buildToggle(body, "Unlock Zoom", 214, false, function(state)
 		if appMod.toggleUnlockZoom then appMod.toggleUnlockZoom(state) end
 	end, true)
 
@@ -5078,7 +6934,7 @@ appMod.buildMiscBody = function(tab, parentFrame)
 	lblMove.TextXAlignment = Enum.TextXAlignment.Left
 	lblMove.Parent = body
 
-	configControls.fly = buildToggle(body, "Fly (WASD + Space/Shift)", 280, false, function(state)
+	configControls.fly = buildToggle(body, "Fly", 280, false, function(state)
 		if appMod.move and appMod.move.toggleFly then appMod.move.toggleFly(state) end
 	end, true)
 
@@ -5098,7 +6954,726 @@ appMod.buildMiscBody = function(tab, parentFrame)
 		if appMod.move then appMod.move.wsSpeed = val end
 	end)
 
+	local lblStands = Instance.new("TextLabel")
+	lblStands.Text = "Stands"
+	lblStands.Font = Enum.Font.GothamBold
+	lblStands.TextSize = 11
+	lblStands.TextColor3 = C_ACCENT_SOFT
+	lblStands.BackgroundTransparency = 1
+	lblStands.Position = UDim2.fromOffset(PAGE_PAD_X, 508)
+	lblStands.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 18)
+	lblStands.TextXAlignment = Enum.TextXAlignment.Left
+	lblStands.Parent = body
+
+	-- Open Hey Ya! Control Sub-Panel Button (embedded inside main panel)
+	local heyYaOpenBtn = Instance.new("TextButton")
+	heyYaOpenBtn.Name = "HeyYaOpenBtn"
+	heyYaOpenBtn.Text = ""
+	heyYaOpenBtn.AutoButtonColor = false
+	heyYaOpenBtn.Position = UDim2.fromOffset(PAGE_PAD_X, 530)
+	heyYaOpenBtn.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 34)
+	heyYaOpenBtn.BackgroundColor3 = C_PANEL
+	heyYaOpenBtn.BackgroundTransparency = 0
+	heyYaOpenBtn.BorderSizePixel = 0
+	heyYaOpenBtn.Parent = body
+	corner(heyYaOpenBtn, 6)
+	stroke(heyYaOpenBtn, C_ACCENT, 1, 0.45)
+
+	heyYaOpenBtn.MouseEnter:Connect(function()
+		heyYaOpenBtn.BackgroundColor3 = C_ROW_HOT
+	end)
+	heyYaOpenBtn.MouseLeave:Connect(function()
+		heyYaOpenBtn.BackgroundColor3 = C_PANEL
+	end)
+
+	local heyYaOpenTitle = Instance.new("TextLabel")
+	heyYaOpenTitle.Text = "Hey Ya! & Stand Switcher"
+	heyYaOpenTitle.Font = Enum.Font.GothamBold
+	heyYaOpenTitle.TextSize = 11
+	heyYaOpenTitle.TextColor3 = C_TEXT
+	heyYaOpenTitle.BackgroundTransparency = 1
+	heyYaOpenTitle.Position = UDim2.fromOffset(10, 0)
+	heyYaOpenTitle.Size = UDim2.new(1, -138, 1, 0)
+	heyYaOpenTitle.TextXAlignment = Enum.TextXAlignment.Left
+	heyYaOpenTitle.TextTruncate = Enum.TextTruncate.AtEnd
+	heyYaOpenTitle.Parent = heyYaOpenBtn
+
+	local heyYaOpenBadge = Instance.new("TextLabel")
+	heyYaOpenBadge.Text = "Open Panel  ›"
+	heyYaOpenBadge.Font = Enum.Font.GothamBold
+	heyYaOpenBadge.TextSize = 10
+	heyYaOpenBadge.TextColor3 = C_ACCENT_SOFT
+	heyYaOpenBadge.BackgroundColor3 = C_HEADER
+	heyYaOpenBadge.BackgroundTransparency = 0
+	heyYaOpenBadge.BorderSizePixel = 0
+	heyYaOpenBadge.Position = UDim2.new(1, -124, 0.5, -11)
+	heyYaOpenBadge.Size = UDim2.fromOffset(116, 22)
+	heyYaOpenBadge.TextTruncate = Enum.TextTruncate.AtEnd
+	heyYaOpenBadge.Parent = heyYaOpenBtn
+	corner(heyYaOpenBadge, 5)
+	stroke(heyYaOpenBadge, C_STROKE, 1, 0.4)
+
+	-- Embedded Hey Ya! Sub-Panel (same parentFrame/bounds as Miscellaneous body)
+	local heyYaBody = Instance.new("ScrollingFrame")
+	heyYaBody.Name                   = "HeyYaControlPanel"
+	heyYaBody.Position               = UDim2.fromOffset(143, 38)
+	heyYaBody.Size                   = UDim2.new(1, -143, 1, -82)
+	heyYaBody.BackgroundTransparency = 1
+	heyYaBody.BorderSizePixel        = 0
+	heyYaBody.ScrollBarThickness     = 3
+	heyYaBody.ScrollBarImageColor3   = C_STROKE
+	heyYaBody.AutomaticCanvasSize    = Enum.AutomaticSize.Y
+	heyYaBody.CanvasSize             = UDim2.new()
+	heyYaBody.Visible                = false
+	heyYaBody.Parent                 = parentFrame
+
+	local backBtn = Instance.new("TextButton")
+	backBtn.Name = "HeyYaBackBtn"
+	backBtn.Text = "‹ Back"
+	backBtn.Font = Enum.Font.GothamBold
+	backBtn.TextSize = 11
+	backBtn.TextColor3 = C_ACCENT_SOFT
+	backBtn.BackgroundColor3 = C_PANEL
+	backBtn.BackgroundTransparency = 0
+	backBtn.BorderSizePixel = 0
+	backBtn.Position = UDim2.fromOffset(PAGE_PAD_X, 10)
+	backBtn.Size = UDim2.fromOffset(66, 26)
+	backBtn.Parent = heyYaBody
+	corner(backBtn, 5)
+	stroke(backBtn, C_STROKE, 1, 0.45)
+
+	local heyYaHeaderTitle = Instance.new("TextLabel")
+	heyYaHeaderTitle.Text = "Hey Ya! Stand Controls"
+	heyYaHeaderTitle.Font = Enum.Font.GothamBold
+	heyYaHeaderTitle.TextSize = 13
+	heyYaHeaderTitle.TextColor3 = C_TEXT
+	heyYaHeaderTitle.BackgroundTransparency = 1
+	heyYaHeaderTitle.Position = UDim2.fromOffset(PAGE_PAD_X + 76, 10)
+	heyYaHeaderTitle.Size = UDim2.new(1, PAGE_WIDTH_OFFSET - 76, 0, 26)
+	heyYaHeaderTitle.TextXAlignment = Enum.TextXAlignment.Left
+	heyYaHeaderTitle.Parent = heyYaBody
+
+	-- Live Telemetry Card
+	local statusCard = Instance.new("Frame")
+	statusCard.Position = UDim2.fromOffset(PAGE_PAD_X, 44)
+	statusCard.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 96)
+	statusCard.BackgroundColor3 = C_PANEL
+	statusCard.BackgroundTransparency = 0
+	statusCard.BorderSizePixel = 0
+	statusCard.Parent = heyYaBody
+	corner(statusCard, 6)
+	stroke(statusCard, C_ACCENT, 1, 0.5)
+
+	local standInfoLbl = Instance.new("TextLabel")
+	standInfoLbl.Text = "Stand: Checking..."
+	standInfoLbl.Font = Enum.Font.GothamBold
+	standInfoLbl.TextSize = 11
+	standInfoLbl.TextColor3 = C_TEXT
+	standInfoLbl.BackgroundTransparency = 1
+	standInfoLbl.Position = UDim2.fromOffset(10, 8)
+	standInfoLbl.Size = UDim2.new(0.6, -10, 0, 16)
+	standInfoLbl.TextXAlignment = Enum.TextXAlignment.Left
+	standInfoLbl.Parent = statusCard
+
+	local premStateLbl = Instance.new("TextLabel")
+	premStateLbl.Text = "Premonition: OFF"
+	premStateLbl.Font = Enum.Font.GothamBold
+	premStateLbl.TextSize = 10
+	premStateLbl.TextColor3 = C_SUB
+	premStateLbl.BackgroundTransparency = 1
+	premStateLbl.Position = UDim2.new(0.55, 0, 0, 8)
+	premStateLbl.Size = UDim2.new(0.45, -10, 0, 16)
+	premStateLbl.TextXAlignment = Enum.TextXAlignment.Right
+	premStateLbl.Parent = statusCard
+
+	local luckCountLbl = Instance.new("TextLabel")
+	luckCountLbl.Text = "Luck: 0 / 0"
+	luckCountLbl.Font = Enum.Font.GothamBold
+	luckCountLbl.TextSize = 11
+	luckCountLbl.TextColor3 = C_ACCENT_SOFT
+	luckCountLbl.BackgroundTransparency = 1
+	luckCountLbl.Position = UDim2.fromOffset(10, 28)
+	luckCountLbl.Size = UDim2.new(0.55, -10, 0, 16)
+	luckCountLbl.TextXAlignment = Enum.TextXAlignment.Left
+	luckCountLbl.Parent = statusCard
+
+	local holdBadgeLbl = Instance.new("TextLabel")
+	holdBadgeLbl.Text = "Inspiration: Idle"
+	holdBadgeLbl.Font = Enum.Font.GothamBold
+	holdBadgeLbl.TextSize = 10
+	holdBadgeLbl.TextColor3 = C_SUB
+	holdBadgeLbl.BackgroundTransparency = 1
+	holdBadgeLbl.Position = UDim2.new(0.55, 0, 0, 28)
+	holdBadgeLbl.Size = UDim2.new(0.45, -10, 0, 16)
+	holdBadgeLbl.TextXAlignment = Enum.TextXAlignment.Right
+	holdBadgeLbl.Parent = statusCard
+
+	local luckBarTrack = Instance.new("Frame")
+	luckBarTrack.Position = UDim2.fromOffset(10, 50)
+	luckBarTrack.Size = UDim2.new(1, -20, 0, 10)
+	luckBarTrack.BackgroundColor3 = C_HEADER
+	luckBarTrack.BorderSizePixel = 0
+	luckBarTrack.Parent = statusCard
+	corner(luckBarTrack, 5)
+
+	local luckBarFill = Instance.new("Frame")
+	luckBarFill.Position = UDim2.fromOffset(0, 0)
+	luckBarFill.Size = UDim2.fromScale(0, 1)
+	luckBarFill.BackgroundColor3 = C_ACCENT
+	luckBarFill.BorderSizePixel = 0
+	luckBarFill.Parent = luckBarTrack
+	corner(luckBarFill, 5)
+
+	local cycleMsgLbl = Instance.new("TextLabel")
+	cycleMsgLbl.Text = "Status: Idle"
+	cycleMsgLbl.Font = Enum.Font.Gotham
+	cycleMsgLbl.TextSize = 10
+	cycleMsgLbl.TextColor3 = C_SUB
+	cycleMsgLbl.BackgroundTransparency = 1
+	cycleMsgLbl.Position = UDim2.fromOffset(10, 68)
+	cycleMsgLbl.Size = UDim2.new(1, -20, 0, 18)
+	cycleMsgLbl.TextXAlignment = Enum.TextXAlignment.Left
+	cycleMsgLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	cycleMsgLbl.Parent = statusCard
+
+	local lblAutoSec = Instance.new("TextLabel")
+	lblAutoSec.Text = "Automation & Protection"
+	lblAutoSec.Font = Enum.Font.GothamBold
+	lblAutoSec.TextSize = 11
+	lblAutoSec.TextColor3 = C_ACCENT_SOFT
+	lblAutoSec.BackgroundTransparency = 1
+	lblAutoSec.Position = UDim2.fromOffset(PAGE_PAD_X, 150)
+	lblAutoSec.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 18)
+	lblAutoSec.TextXAlignment = Enum.TextXAlignment.Left
+	lblAutoSec.Parent = heyYaBody
+
+	configControls.autoBuildLuck = buildToggle(heyYaBody, "Auto Build Luck", 172, false, function(state)
+		if appMod.toggleAutoBuildLuck then appMod.toggleAutoBuildLuck(state) end
+	end, true)
+
+	configControls.autoPremonitionMax = buildToggle(heyYaBody, "Auto Premonition at Max Luck", 208, false, function(state)
+		if appMod.toggleAutoPremonitionMax then appMod.toggleAutoPremonitionMax(state) end
+	end, true)
+
+	configControls.autoRebuildLuckOut = buildToggle(heyYaBody, "Auto Rebuild Luck When Out", 244, false, function(state)
+		if appMod.toggleAutoRebuildLuckOut then appMod.toggleAutoRebuildLuckOut(state) end
+	end, true)
+
+	configControls.safeTapGuard = buildToggle(heyYaBody, "Block Accidental Tap", 280, true, function(state)
+		if appMod.toggleSafeTapGuard then appMod.toggleSafeTapGuard(state) end
+	end, true)
+
+	local lblActionsSec = Instance.new("TextLabel")
+	lblActionsSec.Text = "Quick Actions"
+	lblActionsSec.Font = Enum.Font.GothamBold
+	lblActionsSec.TextSize = 11
+	lblActionsSec.TextColor3 = C_ACCENT_SOFT
+	lblActionsSec.BackgroundTransparency = 1
+	lblActionsSec.Position = UDim2.fromOffset(PAGE_PAD_X, 504)
+	lblActionsSec.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 18)
+	lblActionsSec.TextXAlignment = Enum.TextXAlignment.Left
+	lblActionsSec.Parent = heyYaBody
+
+	local lblPilotSec = Instance.new("TextLabel")
+	lblPilotSec.Text = "Pilot Pathfind & Attach"
+	lblPilotSec.Font = Enum.Font.GothamBold
+	lblPilotSec.TextSize = 11
+	lblPilotSec.TextColor3 = C_ACCENT_SOFT
+	lblPilotSec.BackgroundTransparency = 1
+	lblPilotSec.Position = UDim2.fromOffset(PAGE_PAD_X, 320)
+	lblPilotSec.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 18)
+	lblPilotSec.TextXAlignment = Enum.TextXAlignment.Left
+	lblPilotSec.Parent = heyYaBody
+
+	-- Dynamic Username Selector (auto-refreshes live players on open, y=342..392)
+	local pilotDropContainer = Instance.new("Frame")
+	pilotDropContainer.Name = "PilotPlayerDropdown"
+	pilotDropContainer.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 50)
+	pilotDropContainer.Position = UDim2.fromOffset(PAGE_PAD_X, 342)
+	pilotDropContainer.BackgroundTransparency = 1
+	pilotDropContainer.ZIndex = 2
+	pilotDropContainer.Parent = heyYaBody
+
+	local pilotDropLbl = Instance.new("TextLabel")
+	pilotDropLbl.Text = "Target Username"
+	pilotDropLbl.Font = Enum.Font.GothamBold
+	pilotDropLbl.TextSize = 11
+	pilotDropLbl.TextColor3 = C_SUB
+	pilotDropLbl.BackgroundTransparency = 1
+	pilotDropLbl.Size = UDim2.new(1, 0, 0, 16)
+	pilotDropLbl.TextXAlignment = Enum.TextXAlignment.Left
+	pilotDropLbl.Parent = pilotDropContainer
+
+	local pilotDropBtn = Instance.new("TextButton")
+	pilotDropBtn.Name = "PilotTargetBtn"
+	pilotDropBtn.Text = "(Select Player)"
+	pilotDropBtn.Font = Enum.Font.GothamBold
+	pilotDropBtn.TextSize = 11
+	pilotDropBtn.TextColor3 = C_TEXT
+	pilotDropBtn.BackgroundColor3 = C_PANEL
+	pilotDropBtn.BorderSizePixel = 0
+	pilotDropBtn.Size = UDim2.new(1, 0, 0, 30)
+	pilotDropBtn.Position = UDim2.new(0, 0, 0, 18)
+	pilotDropBtn.TextXAlignment = Enum.TextXAlignment.Left
+	pilotDropBtn.TextTruncate = Enum.TextTruncate.AtEnd
+	pilotDropBtn.Parent = pilotDropContainer
+	corner(pilotDropBtn, 6)
+	stroke(pilotDropBtn, C_STROKE, 1, 0.35)
+	do
+		local sp = Instance.new("UIPadding")
+		sp.PaddingLeft = UDim.new(0, 8)
+		sp.Parent = pilotDropBtn
+	end
+
+	local pilotArrow = Instance.new("TextLabel")
+	pilotArrow.Text = "▼"
+	pilotArrow.Font = Enum.Font.GothamBold
+	pilotArrow.TextSize = 10
+	pilotArrow.TextColor3 = C_SUB
+	pilotArrow.BackgroundTransparency = 1
+	pilotArrow.Size = UDim2.fromOffset(20, 30)
+	pilotArrow.Position = UDim2.new(1, -25, 0, 0)
+	pilotArrow.Parent = pilotDropBtn
+
+	local pilotOptFrame = Instance.new("Frame")
+	pilotOptFrame.Name = "PilotPlayerOptions"
+	pilotOptFrame.Size = UDim2.new(1, 0, 0, 110)
+	pilotOptFrame.Position = UDim2.new(0, 0, 0, 50)
+	pilotOptFrame.BackgroundColor3 = C_PANEL
+	pilotOptFrame.BorderSizePixel = 0
+	pilotOptFrame.Visible = false
+	pilotOptFrame.ZIndex = 30
+	pilotOptFrame.Parent = pilotDropContainer
+	corner(pilotOptFrame, 6)
+	stroke(pilotOptFrame, C_ACCENT, 1, 0.35)
+
+	local pilotOptScroll = Instance.new("ScrollingFrame")
+	pilotOptScroll.Size = UDim2.new(1, -4, 1, -4)
+	pilotOptScroll.Position = UDim2.fromOffset(2, 2)
+	pilotOptScroll.BackgroundTransparency = 1
+	pilotOptScroll.BorderSizePixel = 0
+	pilotOptScroll.ScrollBarThickness = 4
+	pilotOptScroll.ScrollBarImageColor3 = C_STROKE
+	pilotOptScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	pilotOptScroll.CanvasSize = UDim2.new()
+	pilotOptScroll.ZIndex = 30
+	pilotOptScroll.Parent = pilotOptFrame
+
+	local pilotOptList = Instance.new("UIListLayout")
+	pilotOptList.Padding = UDim.new(0, 2)
+	pilotOptList.SortOrder = Enum.SortOrder.LayoutOrder
+	pilotOptList.Parent = pilotOptScroll
+
+	local function getLiveUsernames()
+		local list = {"(None)"}
+		local plrs = Players:GetPlayers()
+		table.sort(plrs, function(a, b) return a.Name:lower() < b.Name:lower() end)
+		for _, p in ipairs(plrs) do
+			if p ~= LocalPlayer then
+				table.insert(list, p.Name)
+			end
+		end
+		return list
+	end
+
+	local function setSelectedPilotUser(name, fireCb)
+		local display = (name == "" or name == "(None)" or name == nil) and "(None)" or tostring(name)
+		pilotDropBtn.Text = (display == "(None)") and "(Select Player)" or display
+		pilotOptFrame.Visible = false
+		pilotDropContainer.ZIndex = 2
+		if fireCb ~= false and appMod.setPilotTargetUsername then
+			appMod.setPilotTargetUsername(display)
+		end
+	end
+
+	local function rebuildPilotUserList()
+		for _, c in ipairs(pilotOptScroll:GetChildren()) do
+			if c:IsA("TextButton") then c:Destroy() end
+		end
+		local opts = getLiveUsernames()
+		pilotOptFrame.Size = UDim2.new(1, 0, 0, math.min(#opts * 26 + 6, 136))
+		for i, uName in ipairs(opts) do
+			local ob = Instance.new("TextButton")
+			ob.Text = uName
+			ob.Font = Enum.Font.GothamBold
+			ob.TextSize = 11
+			ob.TextColor3 = (uName == "(None)") and C_SUB or C_TEXT
+			ob.BackgroundColor3 = C_PANEL
+			ob.BorderSizePixel = 0
+			ob.Size = UDim2.new(1, -4, 0, 24)
+			ob.LayoutOrder = i
+			ob.TextXAlignment = Enum.TextXAlignment.Left
+			ob.ZIndex = 31
+			ob.Parent = pilotOptScroll
+			corner(ob, 4)
+			local pad = Instance.new("UIPadding")
+			pad.PaddingLeft = UDim.new(0, 8)
+			pad.Parent = ob
+			ob.MouseEnter:Connect(function() ob.BackgroundColor3 = C_ROW_HOT end)
+			ob.MouseLeave:Connect(function() ob.BackgroundColor3 = C_PANEL end)
+			ob.MouseButton1Click:Connect(function()
+				setSelectedPilotUser(uName, true)
+			end)
+		end
+	end
+
+	pilotDropBtn.MouseButton1Click:Connect(function()
+		local wasOpen = pilotOptFrame.Visible
+		closeAllDropdowns(heyYaBody)
+		if not wasOpen then
+			rebuildPilotUserList()
+			pilotDropContainer.ZIndex = 50
+			pilotOptFrame.Visible = true
+		else
+			pilotOptFrame.Visible = false
+			pilotDropContainer.ZIndex = 2
+		end
+	end)
+
+	configControls.pilotTargetUser = {
+		getValue = function()
+			return appMod.getPilotTargetUsername and appMod.getPilotTargetUsername() or ""
+		end,
+		setValue = function(v)
+			setSelectedPilotUser(v, true)
+		end,
+	}
+
+	configControls.autoPilotTarget = buildToggle(heyYaBody, "Auto Pilot to Selected User", 398, false, function(state)
+		if appMod.togglePilotTarget then appMod.togglePilotTarget(state) end
+	end, true)
+
+	configControls.pilotUseJumpBoost = buildToggle(heyYaBody, "Pilot Jump Boost", 434, true, function(state)
+		if appMod.togglePilotJumpBoost then appMod.togglePilotJumpBoost(state) end
+	end, true)
+
+	local pilotStatusLbl = Instance.new("TextLabel")
+	pilotStatusLbl.Name = "PilotStatusLabel"
+	pilotStatusLbl.Text = "Pilot: Idle"
+	pilotStatusLbl.Font = Enum.Font.Gotham
+	pilotStatusLbl.TextSize = 10
+	pilotStatusLbl.TextColor3 = C_SUB
+	pilotStatusLbl.BackgroundTransparency = 1
+	pilotStatusLbl.Position = UDim2.fromOffset(PAGE_PAD_X, 472)
+	pilotStatusLbl.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 18)
+	pilotStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+	pilotStatusLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	pilotStatusLbl.Parent = heyYaBody
+
+	local premHoldBtn = Instance.new("TextButton")
+	premHoldBtn.Text = "Toggle Premonition"
+	premHoldBtn.Font = Enum.Font.GothamBold
+	premHoldBtn.TextSize = 10
+	premHoldBtn.TextColor3 = C_TEXT
+	premHoldBtn.BackgroundColor3 = C_PANEL
+	premHoldBtn.BackgroundTransparency = 0
+	premHoldBtn.BorderSizePixel = 0
+	premHoldBtn.Position = UDim2.fromOffset(PAGE_PAD_X, 526)
+	premHoldBtn.Size = UDim2.new(0.5, PAGE_PAD_X * -1 - 4, 0, 28)
+	premHoldBtn.Parent = heyYaBody
+	corner(premHoldBtn, 6)
+	stroke(premHoldBtn, C_STROKE, 1, 0.45)
+
+	premHoldBtn.MouseButton1Click:Connect(function()
+		if appMod.triggerPremonitionHold then
+			appMod.triggerPremonitionHold()
+		end
+	end)
+
+	local fullCycleBtn = Instance.new("TextButton")
+	fullCycleBtn.Text = "Enable Full Auto-Cycle"
+	fullCycleBtn.Font = Enum.Font.GothamBold
+	fullCycleBtn.TextSize = 10
+	fullCycleBtn.TextColor3 = C_TEXT
+	fullCycleBtn.BackgroundColor3 = C_ACCENT
+	fullCycleBtn.BackgroundTransparency = 0
+	fullCycleBtn.BorderSizePixel = 0
+	fullCycleBtn.Position = UDim2.new(0.5, 4, 0, 526)
+	fullCycleBtn.Size = UDim2.new(0.5, -PAGE_PAD_X - 4, 0, 28)
+	fullCycleBtn.Parent = heyYaBody
+	corner(fullCycleBtn, 6)
+	stroke(fullCycleBtn, C_ACCENT_SOFT, 1, 0.4)
+
+	fullCycleBtn.MouseButton1Click:Connect(function()
+		if configControls.safeTapGuard then configControls.safeTapGuard.setState(true) end
+		if configControls.autoPremonitionMax then configControls.autoPremonitionMax.setState(true) end
+		if configControls.autoRebuildLuckOut then configControls.autoRebuildLuckOut.setState(true) end
+		if configControls.autoBuildLuck then configControls.autoBuildLuck.setState(true) end
+	end)
+
+	local lblStandSwitch = Instance.new("TextLabel")
+	lblStandSwitch.Text = "Stand Switcher"
+	lblStandSwitch.Font = Enum.Font.GothamBold
+	lblStandSwitch.TextSize = 11
+	lblStandSwitch.TextColor3 = C_ACCENT_SOFT
+	lblStandSwitch.BackgroundTransparency = 1
+	lblStandSwitch.Position = UDim2.fromOffset(PAGE_PAD_X, 566)
+	lblStandSwitch.Size = UDim2.new(0.45, 0, 0, 18)
+	lblStandSwitch.TextXAlignment = Enum.TextXAlignment.Left
+	lblStandSwitch.Parent = heyYaBody
+
+	local equippedStandLbl = Instance.new("TextLabel")
+	equippedStandLbl.Name = "EquippedStandLabel"
+	equippedStandLbl.Text = "Equipped: None"
+	equippedStandLbl.Font = Enum.Font.GothamBold
+	equippedStandLbl.TextSize = 10
+	equippedStandLbl.TextColor3 = C_TEXT
+	equippedStandLbl.BackgroundTransparency = 1
+	equippedStandLbl.Position = UDim2.new(0.45, 0, 0, 566)
+	equippedStandLbl.Size = UDim2.new(0.55, -PAGE_PAD_X - 66, 0, 18)
+	equippedStandLbl.TextXAlignment = Enum.TextXAlignment.Right
+	equippedStandLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	equippedStandLbl.Parent = heyYaBody
+
+	local ssRefreshBtn = Instance.new("TextButton")
+	ssRefreshBtn.Name = "StandStorageRefreshBtn"
+	ssRefreshBtn.Text = "Sync"
+	ssRefreshBtn.Font = Enum.Font.GothamBold
+	ssRefreshBtn.TextSize = 10
+	ssRefreshBtn.TextColor3 = C_TEXT
+	ssRefreshBtn.BackgroundColor3 = C_PANEL
+	ssRefreshBtn.BackgroundTransparency = 0
+	ssRefreshBtn.BorderSizePixel = 0
+	ssRefreshBtn.Position = UDim2.new(1, -PAGE_PAD_X - 60, 0, 563)
+	ssRefreshBtn.Size = UDim2.fromOffset(60, 22)
+	ssRefreshBtn.Parent = heyYaBody
+	corner(ssRefreshBtn, 5)
+	stroke(ssRefreshBtn, C_STROKE, 1, 0.4)
+	ssRefreshBtn.MouseEnter:Connect(function() ssRefreshBtn.BackgroundColor3 = C_ROW_HOT end)
+	ssRefreshBtn.MouseLeave:Connect(function() ssRefreshBtn.BackgroundColor3 = C_PANEL end)
+
+	local ssListFrame = Instance.new("Frame")
+	ssListFrame.Name = "StandStorageList"
+	ssListFrame.Position = UDim2.fromOffset(PAGE_PAD_X, 590)
+	ssListFrame.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 34)
+	ssListFrame.BackgroundTransparency = 1
+	ssListFrame.Parent = heyYaBody
+
+	local ssListLayout = Instance.new("UIListLayout")
+	ssListLayout.Padding = UDim.new(0, 6)
+	ssListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	ssListLayout.Parent = ssListFrame
+
+	local ssStatusLbl = Instance.new("TextLabel")
+	ssStatusLbl.Name = "StandStorageStatusLabel"
+	ssStatusLbl.Text = "Ready (Click Sync or talk to D'Arby)"
+	ssStatusLbl.Font = Enum.Font.Gotham
+	ssStatusLbl.TextSize = 10
+	ssStatusLbl.TextColor3 = C_SUB
+	ssStatusLbl.BackgroundTransparency = 1
+	ssStatusLbl.Position = UDim2.fromOffset(PAGE_PAD_X, 630)
+	ssStatusLbl.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 18)
+	ssStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+	ssStatusLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	ssStatusLbl.Parent = heyYaBody
+
+	local heyYaSpacer = Instance.new("Frame")
+	heyYaSpacer.BackgroundTransparency = 1
+	heyYaSpacer.Position = UDim2.fromOffset(0, 656)
+	heyYaSpacer.Size = UDim2.new(1, 0, 0, 12)
+	heyYaSpacer.Parent = heyYaBody
+
+	local function rebuildStandStorageUI()
+		if not appMod.getStandStorageSnapshot then return end
+		local snap = appMod.getStandStorageSnapshot()
+		local eq = (snap.equipped ~= "" and snap.equipped) or "None"
+		equippedStandLbl.Text = "Equipped: " .. eq
+		ssStatusLbl.Text = snap.status
+
+		for _, c in ipairs(ssListFrame:GetChildren()) do
+			if c:IsA("GuiObject") then c:Destroy() end
+		end
+
+		local rowCount = 0
+		if not snap.synced or #snap.slots == 0 then
+			rowCount = 1
+			local syncCard = Instance.new("TextButton")
+			syncCard.Name = "SyncStandSlotsBtn"
+			syncCard.Text = snap.busy and "Syncing Stand Slots..." or "Load Stand Slots from D'Arby"
+			syncCard.Font = Enum.Font.GothamBold
+			syncCard.TextSize = 11
+			syncCard.TextColor3 = C_TEXT
+			syncCard.BackgroundColor3 = C_PANEL
+			syncCard.BackgroundTransparency = 0
+			syncCard.BorderSizePixel = 0
+			syncCard.Size = UDim2.new(1, 0, 0, 32)
+			syncCard.LayoutOrder = 1
+			syncCard.Parent = ssListFrame
+			corner(syncCard, 6)
+			stroke(syncCard, C_ACCENT, 1, 0.4)
+			syncCard.MouseEnter:Connect(function() syncCard.BackgroundColor3 = C_ROW_HOT end)
+			syncCard.MouseLeave:Connect(function() syncCard.BackgroundColor3 = C_PANEL end)
+			syncCard.MouseButton1Click:Connect(function()
+				if appMod.refreshStandStorageSlots then
+					appMod.refreshStandStorageSlots(false)
+				end
+			end)
+		else
+			for idx, slot in ipairs(snap.slots) do
+				rowCount += 1
+				local row = Instance.new("TextButton")
+				row.Name = "StandSlot_" .. tostring(slot.index)
+				row.Text = ""
+				row.AutoButtonColor = false
+				row.BackgroundColor3 = C_PANEL
+				row.BackgroundTransparency = 0
+				row.BorderSizePixel = 0
+				row.Size = UDim2.new(1, 0, 0, 32)
+				row.LayoutOrder = idx
+				row.Parent = ssListFrame
+				corner(row, 6)
+				local isHeyYa = (slot.stand == "Hey Ya!")
+				stroke(row, isHeyYa and C_ACCENT or C_STROKE, 1, isHeyYa and 0.35 or 0.55)
+				row.MouseEnter:Connect(function() row.BackgroundColor3 = C_ROW_HOT end)
+				row.MouseLeave:Connect(function() row.BackgroundColor3 = C_PANEL end)
+
+				local title = Instance.new("TextLabel")
+				title.Text = string.format("Slot %d  •  %s", slot.index, (slot.stand ~= "" and slot.stand) or "(Empty)")
+				title.Font = Enum.Font.GothamBold
+				title.TextSize = 11
+				title.TextColor3 = (slot.stand ~= "") and C_TEXT or C_SUB
+				title.BackgroundTransparency = 1
+				title.Position = UDim2.fromOffset(10, 0)
+				title.Size = UDim2.new(1, -92, 1, 0)
+				title.TextXAlignment = Enum.TextXAlignment.Left
+				title.TextTruncate = Enum.TextTruncate.AtEnd
+				title.Parent = row
+
+				local pill = Instance.new("TextLabel")
+				local actionTxt = (slot.stand == "" and (snap.equipped ~= "" and "Store" or "Empty"))
+					or (snap.equipped == "" and "Equip" or "Switch")
+				pill.Text = snap.busy and "..." or actionTxt
+				pill.Font = Enum.Font.GothamBold
+				pill.TextSize = 10
+				pill.TextColor3 = C_TEXT
+				pill.BackgroundColor3 = (actionTxt == "Empty") and C_ROW or C_ACCENT
+				pill.BackgroundTransparency = 0
+				pill.BorderSizePixel = 0
+				pill.Position = UDim2.new(1, -76, 0.5, -10)
+				pill.Size = UDim2.fromOffset(66, 20)
+				pill.Parent = row
+				corner(pill, 5)
+
+				row.MouseButton1Click:Connect(function()
+					if appMod.swapStandSlot and actionTxt ~= "Empty" then
+						appMod.swapStandSlot(slot.index)
+					end
+				end)
+			end
+		end
+
+		local listH = math.max(32, rowCount * 32 + math.max(0, rowCount - 1) * 6)
+		ssListFrame.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, listH)
+		ssStatusLbl.Position = UDim2.fromOffset(PAGE_PAD_X, 590 + listH + 6)
+		heyYaSpacer.Position = UDim2.fromOffset(0, 590 + listH + 30)
+	end
+
+	ssRefreshBtn.MouseButton1Click:Connect(function()
+		if appMod.refreshStandStorageSlots then
+			appMod.refreshStandStorageSlots(false)
+		end
+	end)
+
+	if appMod.onStandStorageChanged then
+		appMod.onStandStorageChanged(rebuildStandStorageUI)
+	end
+	task.defer(rebuildStandStorageUI)
+
+	local function refreshHeyYaPanelUI()
+		if not appMod.getHeyYaStatus then return end
+		local st = appMod.getHeyYaStatus()
+		if st.hasLuck then
+			heyYaOpenBadge.Text = string.format("Luck %d/%d  ›", st.luck, st.maxLuck)
+		else
+			heyYaOpenBadge.Text = "Open Panel  ›"
+		end
+		if not heyYaBody.Visible and not body.Visible then return end
+
+		if st.ready then
+			standInfoLbl.Text = st.stunned and "Hey Ya! (Stunned)" or "Hey Ya!"
+			standInfoLbl.TextColor3 = st.stunned and C_WARN or C_OK
+		else
+			standInfoLbl.Text = "Hey Ya! • Not Active"
+			standInfoLbl.TextColor3 = C_SUB
+		end
+
+		if st.premonitionOn then
+			premStateLbl.Text = string.format("Premonition: ON (%d dodges)", st.dodges)
+			premStateLbl.TextColor3 = C_OK
+		elseif st.premOnCooldown then
+			premStateLbl.Text = "Premonition: COOLDOWN"
+			premStateLbl.TextColor3 = C_ERR
+		else
+			premStateLbl.Text = "Premonition: OFF"
+			premStateLbl.TextColor3 = C_SUB
+		end
+
+		luckCountLbl.Text = string.format("Luck Stacks: %d / %d", st.luck, st.maxLuck)
+		local frac = (st.maxLuck > 0) and math.clamp(st.luck / st.maxLuck, 0, 1) or 0
+		luckBarFill.Size = UDim2.fromScale(frac, 1)
+		luckBarFill.BackgroundColor3 = (frac >= 1) and C_OK or C_ACCENT
+
+		if st.inspInUse then
+			holdBadgeLbl.Text = "Inspiration: Building"
+			holdBadgeLbl.TextColor3 = C_OK
+		elseif st.inspOnCooldown then
+			holdBadgeLbl.Text = "Inspiration: Cooldown"
+			holdBadgeLbl.TextColor3 = C_ERR
+		elseif st.premonitionOn then
+			holdBadgeLbl.Text = "Inspiration: Paused"
+			holdBadgeLbl.TextColor3 = C_WARN
+		else
+			holdBadgeLbl.Text = "Inspiration: Idle"
+			holdBadgeLbl.TextColor3 = C_SUB
+		end
+
+		cycleMsgLbl.Text = "Status: " .. tostring(st.statusText or "Idle")
+		if appMod.getPilotFollowStatus then
+			local ps = appMod.getPilotFollowStatus()
+			pilotStatusLbl.Text = "Pilot: " .. tostring(ps)
+			pilotStatusLbl.TextColor3 = ps:find("^Attached") and C_OK
+				or (ps:find("^Piloting") and C_ACCENT_SOFT
+				or (ps:find("^Detaching") and C_WARN or C_SUB))
+		end
+	end
+
+	if appMod.onHeyYaStatusChanged then
+		appMod.onHeyYaStatusChanged(refreshHeyYaPanelUI)
+	end
+	if appMod.onPilotStatusChanged then
+		appMod.onPilotStatusChanged(refreshHeyYaPanelUI)
+	end
+
+	heyYaOpenBtn.MouseButton1Click:Connect(function()
+		body.Visible = false
+		heyYaBody.Visible = true
+		refreshHeyYaPanelUI()
+		rebuildStandStorageUI()
+		local snap = appMod.getStandStorageSnapshot and appMod.getStandStorageSnapshot()
+		if snap and not snap.synced and appMod.refreshStandStorageSlots then
+			appMod.refreshStandStorageSlots(true)
+		end
+		if updateCountLabel then updateCountLabel() end
+	end)
+
+	backBtn.MouseButton1Click:Connect(function()
+		heyYaBody.Visible = false
+		body.Visible = true
+		refreshHeyYaPanelUI()
+		if updateCountLabel then updateCountLabel() end
+	end)
+
+	task.spawn(function()
+		while isInstanceAlive() do
+			if parentFrame and parentFrame.Visible and (body.Visible or heyYaBody.Visible) then
+				refreshHeyYaPanelUI()
+			end
+			task.wait(0.25)
+		end
+	end)
+
 	tab.body = body
+	tab.subBody = heyYaBody
 	tab.state = { shownCount = 0 }
 end
 
@@ -7001,7 +9576,7 @@ appMod.refreshBossMonitorUI = function()
 			titleLbl.Parent = row
 
 			local timerLbl = Instance.new("TextLabel")
-			timerLbl.Font = Enum.Font.Code
+			timerLbl.Font = Enum.Font.Gotham
 			timerLbl.TextSize = 11
 			timerLbl.BackgroundTransparency = 1
 			timerLbl.Position = UDim2.fromOffset(10, 21)
@@ -7245,8 +9820,8 @@ end
 
 appMod.buildSpawnedBossesBody = function(tab, parentFrame)
 	local body = Instance.new("Frame")
-	body.Position              = UDim2.fromOffset(0, 0)
-	body.Size                  = UDim2.new(1, 0, 1, 0)
+	body.Position              = (parentFrame == main) and UDim2.fromOffset(143, 38) or UDim2.fromOffset(0, 0)
+	body.Size                  = (parentFrame == main) and UDim2.new(1, -143, 1, -82) or UDim2.new(1, 0, 1, 0)
 	body.BackgroundTransparency= 1
 	body.Visible               = false
 	body.Parent                = parentFrame
@@ -7254,7 +9829,7 @@ appMod.buildSpawnedBossesBody = function(tab, parentFrame)
 	local topBar = Instance.new("Frame")
 	topBar.Size = UDim2.new(1, 0, 0, 26)
 	topBar.BackgroundColor3 = C_HEADER
-	topBar.BackgroundTransparency = 0.25
+	topBar.BackgroundTransparency = 0
 	topBar.BorderSizePixel = 0
 	topBar.Parent = body
 
@@ -8796,8 +11371,8 @@ end
 
 appMod.buildEliminationsBody = function(tab, parentFrame)
 	local body = Instance.new("Frame")
-	body.Position               = UDim2.fromOffset(0, 0)
-	body.Size                   = UDim2.new(1, 0, 1, 0)
+	body.Position               = (parentFrame == main) and UDim2.fromOffset(143, 38) or UDim2.fromOffset(0, 0)
+	body.Size                   = (parentFrame == main) and UDim2.new(1, -143, 1, -82) or UDim2.new(1, 0, 1, 0)
 	body.BackgroundTransparency = 1
 	body.Visible                = false
 	body.Parent                 = parentFrame
@@ -11169,7 +13744,7 @@ end)()
 
 		y += 6
 
-		raidsUi.autoPlayTog = buildToggle(scroll, "Auto Play Active Raid (77 Rings Stages + Collect Rings)", y, raidsState.autoPlay, function(on)
+		raidsUi.autoPlayTog = buildToggle(scroll, "Auto Play Active Raid", y, raidsState.autoPlay, function(on)
 			raidsState.autoPlay = (on == true)
 			if not raidsState.autoPlay and appMod.combat and appMod.combat.releaseLock then
 				appMod.combat.releaseLock(raidCombatState)
@@ -11450,6 +14025,19 @@ local function serializeCurrentConfig()
 			walkspeed    = configControls.walkspeed and configControls.walkspeed.getState() or false,
 			wsKey        = configControls.walkspeed and configControls.walkspeed.getKeybind() or nil,
 			wsSpeed      = configControls.wsSpeed and configControls.wsSpeed.getValue() or (appMod.move and appMod.move.wsSpeed or 16),
+			autoBuildLuck        = configControls.autoBuildLuck and configControls.autoBuildLuck.getState() or false,
+			autoBuildLuckKey     = configControls.autoBuildLuck and configControls.autoBuildLuck.getKeybind() or nil,
+			autoPremonitionMax    = configControls.autoPremonitionMax and configControls.autoPremonitionMax.getState() or false,
+			autoPremonitionMaxKey = configControls.autoPremonitionMax and configControls.autoPremonitionMax.getKeybind() or nil,
+			autoRebuildLuckOut    = configControls.autoRebuildLuckOut and configControls.autoRebuildLuckOut.getState() or false,
+			autoRebuildLuckOutKey = configControls.autoRebuildLuckOut and configControls.autoRebuildLuckOut.getKeybind() or nil,
+			safeTapGuard         = configControls.safeTapGuard and configControls.safeTapGuard.getState() or true,
+			safeTapGuardKey      = configControls.safeTapGuard and configControls.safeTapGuard.getKeybind() or nil,
+			pilotTargetUser      = configControls.pilotTargetUser and configControls.pilotTargetUser.getValue() or "",
+			autoPilotTarget      = configControls.autoPilotTarget and configControls.autoPilotTarget.getState() or false,
+			autoPilotTargetKey   = configControls.autoPilotTarget and configControls.autoPilotTarget.getKeybind() or nil,
+			pilotUseJumpBoost    = configControls.pilotUseJumpBoost and configControls.pilotUseJumpBoost.getState() or true,
+			pilotUseJumpBoostKey = configControls.pilotUseJumpBoost and configControls.pilotUseJumpBoost.getKeybind() or nil,
 		},
 		bosses       = appMod.serializeBossConfig and appMod.serializeBossConfig() or nil,
 		eliminations = appMod.serializeElimConfig and appMod.serializeElimConfig() or nil,
@@ -11488,6 +14076,19 @@ local function applyConfigTable(cfg)
 		if configControls.noclip and m.noclipKey ~= nil then configControls.noclip.setKeybind(m.noclipKey) end
 		if configControls.walkspeed and m.walkspeed ~= nil then configControls.walkspeed.setState(m.walkspeed) end
 		if configControls.walkspeed and m.wsKey ~= nil then configControls.walkspeed.setKeybind(m.wsKey) end
+		if configControls.autoBuildLuck and m.autoBuildLuck ~= nil then configControls.autoBuildLuck.setState(m.autoBuildLuck == true) end
+		if configControls.autoBuildLuck and m.autoBuildLuckKey ~= nil then configControls.autoBuildLuck.setKeybind(m.autoBuildLuckKey) end
+		if configControls.autoPremonitionMax and m.autoPremonitionMax ~= nil then configControls.autoPremonitionMax.setState(m.autoPremonitionMax == true) end
+		if configControls.autoPremonitionMax and m.autoPremonitionMaxKey ~= nil then configControls.autoPremonitionMax.setKeybind(m.autoPremonitionMaxKey) end
+		if configControls.autoRebuildLuckOut and m.autoRebuildLuckOut ~= nil then configControls.autoRebuildLuckOut.setState(m.autoRebuildLuckOut == true) end
+		if configControls.autoRebuildLuckOut and m.autoRebuildLuckOutKey ~= nil then configControls.autoRebuildLuckOut.setKeybind(m.autoRebuildLuckOutKey) end
+		if configControls.safeTapGuard and m.safeTapGuard ~= nil then configControls.safeTapGuard.setState(m.safeTapGuard ~= false) end
+		if configControls.safeTapGuard and m.safeTapGuardKey ~= nil then configControls.safeTapGuard.setKeybind(m.safeTapGuardKey) end
+		if configControls.pilotTargetUser and m.pilotTargetUser ~= nil then configControls.pilotTargetUser.setValue(m.pilotTargetUser) end
+		if configControls.pilotUseJumpBoost and m.pilotUseJumpBoost ~= nil then configControls.pilotUseJumpBoost.setState(m.pilotUseJumpBoost ~= false) end
+		if configControls.pilotUseJumpBoost and m.pilotUseJumpBoostKey ~= nil then configControls.pilotUseJumpBoost.setKeybind(m.pilotUseJumpBoostKey) end
+		if configControls.autoPilotTarget and m.autoPilotTarget ~= nil then configControls.autoPilotTarget.setState(m.autoPilotTarget == true) end
+		if configControls.autoPilotTarget and m.autoPilotTargetKey ~= nil then configControls.autoPilotTarget.setKeybind(m.autoPilotTargetKey) end
 	end
 
 	if type(cfg.bosses) == "table" and appMod.applyBossConfig then
@@ -12341,24 +14942,42 @@ end)()
 		local collectShim = { state = { shownCount = 0 } }
 		appMod.buildAutoCollectBody(collectShim, subHost)
 
-		local elimShim = { state = { shownCount = 0 } }
-		appMod.buildEliminationsBody(elimShim, subHost)
-
-		local bossShim = { state = { shownCount = 0 } }
-		appMod.buildSpawnedBossesBody(bossShim, subHost)
-
 		local prioBody = buildPriorityBody(subHost)
 
 		local subDefs = {
-			{ key = "Collect",      label = "Collect",      body = collectShim.body },
-			{ key = "Eliminations", label = "Elims.",       body = elimShim.body },
-			{ key = "Bosses",       label = "Bosses",       body = bossShim.body },
-			{ key = "Priority",     label = "Priority",     body = prioBody },
+			{ key = "Collect",  label = "Collect",  body = collectShim.body },
+			{ key = "Priority", label = "Priority", body = prioBody },
 		}
 
 		local subBtns = {}
+		local selectSubtab
 
-		local function selectSubtab(key)
+		local function showFarmTabByName(name)
+			for _, t in ipairs(tabs) do
+				if t.name == name and t.tabBtn then
+					activeTab = t
+					for _, ot in ipairs(tabs) do
+						local sel = (ot == t)
+						ot.body.Visible = sel
+						ot.tabBtn.BackgroundColor3 = sel and C_PANEL or C_HEADER
+						ot.tabBtn.BackgroundTransparency = sel and 0 or 1
+						ot.tabBtn.TextColor3 = sel and C_TEXT or C_SUB
+						ot.tabBtn.Font = sel and Enum.Font.GothamBold or Enum.Font.Gotham
+						if ot.activeBar then ot.activeBar.Visible = sel end
+					end
+					if t.isBosses and appMod.refreshBossMonitorUI then appMod.refreshBossMonitorUI() end
+					if updateCountLabel then updateCountLabel() end
+					return true
+				end
+			end
+			return false
+		end
+
+		selectSubtab = function(key)
+			if key == "Bosses" or key == "Eliminations" then
+				showFarmTabByName(key)
+				return
+			end
 			closeAllDropdowns(subHost)
 			for _, def in ipairs(subDefs) do
 				local on = (def.key == key)
@@ -12375,8 +14994,6 @@ end)()
 			end
 			if key == "Priority" and appMod.refreshPriorityUI then
 				appMod.refreshPriorityUI()
-			elseif key == "Bosses" and appMod.refreshBossMonitorUI then
-				appMod.refreshBossMonitorUI()
 			end
 		end
 
@@ -12390,7 +15007,7 @@ end)()
 			btn.BackgroundTransparency = 1
 			btn.BorderSizePixel  = 0
 			btn.LayoutOrder      = idx
-			btn.Size             = UDim2.new(0.25, -3, 1, 0)
+			btn.Size             = UDim2.new(0.5, -2, 1, 0)
 			btn.Parent           = subBar
 			corner(btn, 5)
 			subBtns[def.key] = btn
@@ -12420,20 +15037,48 @@ end)()
 	end)
 end)()
 
-for i, tab in ipairs(tabs) do
-	tab.tabBtn = appMod.buildTabBtn(tab, i - 1, tabBar)
-	if tab.isRaids then
-		appMod.buildRaidsBody(tab, main)
-	elseif tab.isAutoFarm then
-		appMod.buildAutoFarmBody(tab, main)
-	elseif tab.isMisc then
-		appMod.buildMiscBody(tab, main)
-	elseif tab.isNotifications then
-		appMod.buildNotificationsBody(tab, main)
-	elseif tab.isConfigs then
-		appMod.buildConfigsBody(tab, main)
-	else
-		appMod.buildTabBody(tab, main)
+do
+	local tabOrder = 0
+	local prevGroup = nil
+	for _, tab in ipairs(tabs) do
+		if prevGroup ~= nil and tab.group ~= prevGroup then
+			local divWrap = Instance.new("Frame")
+			divWrap.Size = UDim2.new(1, -24, 0, 8)
+			divWrap.BackgroundTransparency = 1
+			divWrap.LayoutOrder = tabOrder
+			divWrap.Parent = tabBar
+			tabOrder += 1
+
+			local divLine = Instance.new("Frame")
+			divLine.Size = UDim2.new(1, 0, 0, 1)
+			divLine.Position = UDim2.new(0, 0, 0.5, 0)
+			divLine.BackgroundColor3 = C_STROKE
+			divLine.BackgroundTransparency = 0.45
+			divLine.BorderSizePixel = 0
+			divLine.Parent = divWrap
+		end
+		prevGroup = tab.group
+
+		tab.tabBtn = appMod.buildTabBtn(tab, tabOrder, tabBar)
+		tabOrder += 1
+
+		if tab.isRaids then
+			appMod.buildRaidsBody(tab, main)
+		elseif tab.isBosses then
+			appMod.buildSpawnedBossesBody(tab, main)
+		elseif tab.isElims then
+			appMod.buildEliminationsBody(tab, main)
+		elseif tab.isAutoFarm then
+			appMod.buildAutoFarmBody(tab, main)
+		elseif tab.isMisc then
+			appMod.buildMiscBody(tab, main)
+		elseif tab.isNotifications then
+			appMod.buildNotificationsBody(tab, main)
+		elseif tab.isConfigs then
+			appMod.buildConfigsBody(tab, main)
+		else
+			appMod.buildTabBody(tab, main)
+		end
 	end
 end
 
@@ -12493,6 +15138,7 @@ local function createManager(tab)
 		local row = Instance.new("Frame")
 		row.Size             = UDim2.new(1, 0, 0, 46)
 		row.BackgroundColor3 = C_ROW
+		row.BackgroundTransparency = 0
 		row.BorderSizePixel  = 0
 		row.LayoutOrder      = order
 		row.Parent           = tab.scroll
@@ -12514,7 +15160,7 @@ local function createManager(tab)
 		info.BackgroundTransparency = 1
 		info.Position       = UDim2.fromOffset(8, 22)
 		info.Size           = UDim2.new(1, rightMargin, 0, 16)
-		info.Font           = Enum.Font.Code
+		info.Font           = Enum.Font.Gotham
 		info.TextSize       = 11
 		info.TextColor3     = C_SUB
 		info.TextXAlignment = Enum.TextXAlignment.Left
@@ -12862,9 +15508,20 @@ updateCountLabel = function()
 		countLabel.Size = UDim2.fromOffset(72, 22)
 		return
 	elseif activeTab.isMisc then
-		countLabel.Text = "TOOLS"
+		if activeTab.subBody and activeTab.subBody.Visible then
+			countLabel.Text = "HEY YA!"
+			countLabel.BackgroundColor3 = C_ACCENT
+			countLabel.Size = UDim2.fromOffset(66, 22)
+		else
+			countLabel.Text = "TOOLS"
+			countLabel.BackgroundColor3 = C_ACCENT
+			countLabel.Size = UDim2.fromOffset(60, 22)
+		end
+		return
+	elseif activeTab.isNotifications then
+		countLabel.Text = "WEBHOOK"
 		countLabel.BackgroundColor3 = C_ACCENT
-		countLabel.Size = UDim2.fromOffset(60, 22)
+		countLabel.Size = UDim2.fromOffset(68, 22)
 		return
 	elseif activeTab.isConfigs then
 		local count = activeTab.state.shownCount or 0
@@ -12911,6 +15568,9 @@ local function showTab(tab)
 	for _, t in ipairs(tabs) do
 		local isSelected = (t == tab)
 		t.body.Visible = isSelected
+		if t.subBody then
+			t.subBody.Visible = false
+		end
 
 		t.tabBtn.BackgroundColor3 = isSelected and C_PANEL or C_HEADER
 		t.tabBtn.BackgroundTransparency = isSelected and 0 or 1
@@ -12919,6 +15579,11 @@ local function showTab(tab)
 		if t.activeBar then
 			t.activeBar.Visible = isSelected
 		end
+	end
+	if tab and tab.isBosses and appMod.refreshBossMonitorUI then
+		task.defer(appMod.refreshBossMonitorUI)
+	elseif tab and tab.isAutoFarm and appMod.refreshPriorityUI then
+		task.defer(appMod.refreshPriorityUI)
 	end
 	updateCountLabel()
 end
