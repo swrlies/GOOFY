@@ -23,7 +23,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v96"
+_G.StandOut_Version = "v99"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -7471,6 +7471,7 @@ appMod.buildMiscBody = function(tab, parentFrame)
 	heyYaBody.Size                   = UDim2.new(1, -143, 1, -82)
 	heyYaBody.BackgroundTransparency = 1
 	heyYaBody.BorderSizePixel        = 0
+	heyYaBody.ZIndex                 = 1
 	heyYaBody.ScrollBarThickness     = 3
 	heyYaBody.ScrollBarImageColor3   = C_STROKE
 	heyYaBody.AutomaticCanvasSize    = Enum.AutomaticSize.Y
@@ -8103,6 +8104,25 @@ appMod.buildMiscBody = function(tab, parentFrame)
 	if appMod.onPilotStatusChanged then
 		appMod.onPilotStatusChanged(refreshHeyYaPanelUI)
 	end
+
+	heyYaBody:GetPropertyChangedSignal("Visible"):Connect(function()
+		if heyYaBody.Visible then
+			body.Visible = false
+			if parentFrame then
+				for _, sib in ipairs(parentFrame:GetChildren()) do
+					if sib:IsA("ScrollingFrame") and sib ~= heyYaBody and sib.Name ~= "TabBar" then
+						sib.Visible = false
+					end
+				end
+			end
+		end
+	end)
+
+	body:GetPropertyChangedSignal("Visible"):Connect(function()
+		if body.Visible and heyYaBody.Visible then
+			heyYaBody.Visible = false
+		end
+	end)
 
 	heyYaOpenBtn.MouseButton1Click:Connect(function()
 		body.Visible = false
@@ -15427,6 +15447,7 @@ end)()
 					for _, ot in ipairs(tabs) do
 						local sel = (ot == t)
 						ot.body.Visible = sel
+						if ot.subBody then ot.subBody.Visible = false end
 						ot.tabBtn.BackgroundColor3 = sel and C_PANEL or C_HEADER
 						ot.tabBtn.BackgroundTransparency = sel and 0 or 1
 						ot.tabBtn.TextColor3 = sel and C_TEXT or C_SUB
@@ -16199,12 +16220,14 @@ do
 	end)
 end
 
+local restoreSubBody = false
 minBtn.MouseButton1Click:Connect(function()
 	minimized = not minimized
 	main:SetAttribute("SIM_Minimized", minimized)
 	minBtn.Text = minimized and "+" or "–"
 
 	if minimized then
+		restoreSubBody = (activeTab and activeTab.subBody and activeTab.subBody.Visible) == true
 		TweenService:Create(headerCorner, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 			CornerRadius = UDim.new(0, 10)
 		}):Play()
@@ -16212,7 +16235,10 @@ minBtn.MouseButton1Click:Connect(function()
 		separator.Visible = false
 		footer.Visible = false
 		resizeHandle.Visible = false
-		for _, t in ipairs(tabs) do t.body.Visible = false end
+		for _, t in ipairs(tabs) do
+			t.body.Visible = false
+			if t.subBody then t.subBody.Visible = false end
+		end
 		TweenService:Create(main, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 			Size = collapsedSize
 		}):Play()
@@ -16229,7 +16255,15 @@ minBtn.MouseButton1Click:Connect(function()
 				separator.Visible = true
 				footer.Visible = true
 				resizeHandle.Visible = true
-				if activeTab then activeTab.body.Visible = true end
+				if activeTab then
+					if restoreSubBody and activeTab.subBody then
+						activeTab.body.Visible = false
+						activeTab.subBody.Visible = true
+					else
+						if activeTab.subBody then activeTab.subBody.Visible = false end
+						activeTab.body.Visible = true
+					end
+				end
 			end
 		end)
 	end
