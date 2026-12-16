@@ -23,7 +23,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v99"
+_G.StandOut_Version = "v100"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -3023,8 +3023,7 @@ end)()
 	local lastClientInspStart = 0
 	local lastInspFireAt = 0
 	local lastPremAttemptAt = 0
-	local lastSawPremAt = 0
-	local premAutoEnabledAtMax = false
+	local lastSawEffectivePremAt = 0
 	local zeroLuckPremSince = 0
 	local lastWhispersAt = 0
 	local lastLuckyObsAt = 0
@@ -3338,16 +3337,16 @@ end)()
 		local checkStateFn = (targetState == true) and isEffectivePremonitionOnForCurrentTarget or isPremonitionActive
 		local curActive = checkStateFn()
 		if curActive then
-			lastSawPremAt = os.clock()
+			lastSawEffectivePremAt = os.clock()
 		end
 		if targetState ~= nil and curActive == targetState then return true end
 		-- Never turn Premonition OFF when caller asked to turn it ON, even if Dodging flickered momentarily
-		if targetState == true and (os.clock() - lastSawPremAt) < 3.0 then
+		if targetState == true and (os.clock() - lastSawEffectivePremAt) < 1.5 then
 			return false
 		end
 
 		local now = os.clock()
-		local minCooldown = (targetState == true) and 3.0 or 3.5
+		local minCooldown = (targetState == true) and 2.5 or 3.5
 		if (now - lastPremAttemptAt) < minCooldown then return false end
 
 		actionInFlight = true
@@ -3369,7 +3368,7 @@ end)()
 			if not ready or not s3 or s3:GetAttribute("OnCooldown") == true or s3:GetAttribute("InUse") == true then return false end
 			curActive = checkStateFn()
 			if targetState ~= nil and curActive == targetState then return true end
-			if targetState == true and (os.clock() - lastSawPremAt) < 3.0 then return false end
+			if targetState == true and (os.clock() - lastSawEffectivePremAt) < 1.5 then return false end
 
 			local combat = getCombatRemote()
 			if not combat then return false end
@@ -3403,11 +3402,8 @@ end)()
 				task.wait(0.05)
 			end
 			lastPremAttemptAt = os.clock()
-			if checkStateFn() then
-				lastSawPremAt = lastPremAttemptAt
-				if targetState == true then
-					premAutoEnabledAtMax = true
-				end
+			if isEffectivePremonitionOnForCurrentTarget() then
+				lastSawEffectivePremAt = lastPremAttemptAt
 			end
 			return checkStateFn() ~= curActive
 		end)
@@ -3446,11 +3442,9 @@ end)()
 		local now = os.clock()
 		local luck, maxLuck, hasLuck = getLuckNumbers()
 		local premOn = isPremonitionActive()
-		if premOn then
-			lastSawPremAt = now
-		end
-		if hasLuck and maxLuck > 0 and luck < maxLuck then
-			premAutoEnabledAtMax = false
+		local effectivePremOnNow = isEffectivePremonitionOnForCurrentTarget()
+		if effectivePremOnNow then
+			lastSawEffectivePremAt = now
 		end
 		if luck > 0 or not premOn then
 			zeroLuckPremSince = 0
@@ -3510,9 +3504,9 @@ end)()
 				setCycleStatus("Max Luck • Waiting for pilot attach to " .. pilotTarget .. "...")
 				return
 			end
-			local effectivePremOn = (pilotOn and pilotTarget ~= "" and attachedToTarget) and isTargetPremonitionReadyAndActive() or premOn
-			if not effectivePremOn and not premAutoEnabledAtMax then
-				if (now - lastSawPremAt) >= 3.0 and (now - lastPremAttemptAt) >= 3.0 then
+			local effectivePremOn = (pilotOn and pilotTarget ~= "" and attachedToTarget) and isTargetPremonitionReadyAndActive() or effectivePremOnNow
+			if not effectivePremOn then
+				if (now - lastSawEffectivePremAt) >= 1.5 and (now - lastPremAttemptAt) >= 2.5 then
 					if s3 and s3.Value == "Premonition" and s3:GetAttribute("OnCooldown") ~= true and s3:GetAttribute("InUse") ~= true then
 						setCycleStatus(attachedToTarget and ("Applying Premonition to " .. pilotTarget .. "...") or "Max Luck reached! Enabling Premonition...")
 						task.spawn(function()
@@ -3549,11 +3543,18 @@ end)()
 			end
 		end
 
-		-- 3. Auto Build Luck maintenance (never runs while Premonition dodge aura is active)
+		-- 3. Auto Build Luck maintenance (never runs while Premonition dodge aura is active or Luck is already full)
 		if autoBuildLuckOn then
-			if premOn then
+			if effectivePremOnNow or premOn then
 				if weStartedHold then weStartedHold = false end
 				setCycleStatus(string.format("Premonition ON (%d dodges left)", luck))
+				return
+			end
+			if hasLuck and maxLuck > 0 and luck >= maxLuck then
+				if s1InUse and weStartedHold then
+					safeReleaseInspiration(true)
+				end
+				setCycleStatus(string.format("Max Luck (%d/%d) • Ready", luck, maxLuck))
 				return
 			end
 			if now < pauseUntil then
@@ -3730,7 +3731,7 @@ end)()
 			table.insert(heyYaConns, watchedHost:GetAttributeChangedSignal("Dodging"):Connect(function()
 				if not isInstanceAlive() then return end
 				if watchedHost and watchedHost:GetAttribute("Dodging") == "PremDodge" then
-					lastSawPremAt = os.clock()
+					lastSawEffectivePremAt = os.clock()
 				end
 				emitStatusChange()
 				if autoBuildLuckOn or autoRebuildLuckOutOn or autoPremonitionMaxOn then
@@ -3866,7 +3867,10 @@ end)()
 
 	appMod.toggleAutoPremonitionMax = function(state)
 		autoPremonitionMaxOn = (state == true)
-		premAutoEnabledAtMax = false
+		lastPremAttemptAt = 0
+		if not isEffectivePremonitionOnForCurrentTarget() then
+			lastSawEffectivePremAt = 0
+		end
 		refreshLoopState()
 	end
 
