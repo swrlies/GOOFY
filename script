@@ -23,7 +23,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v95"
+_G.StandOut_Version = "v96"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -3016,6 +3016,7 @@ end)()
 	local heyYaConns = {}
 	local watchedChar = nil
 	local watchedStand = nil
+	local watchedHost = nil
 
 	local weStartedHold = false
 	local inspHoldStartedAt = 0
@@ -3037,7 +3038,7 @@ end)()
 	local statusListeners = {}
 
 	local MIN_SAFE_HOLD_SEC = 0.38
-	local PREM_HOLD_TIMEOUT = 1.0
+	local PREM_HOLD_TIMEOUT = 1.4
 
 	local function emitStatusChange()
 		for _, fn in ipairs(statusListeners) do
@@ -3128,6 +3129,17 @@ end)()
 				return chStand
 			end
 		end
+		local playersFolder = gameFolder and gameFolder:FindFirstChild("Players")
+		if playersFolder then
+			for _, mdl in ipairs(playersFolder:GetChildren()) do
+				if mdl ~= char and mdl:IsA("Model") then
+					local st = mdl:FindFirstChild(LocalPlayer.Name)
+					if st and st:GetAttribute("Luck") ~= nil then
+						return st
+					end
+				end
+			end
+		end
 		return nil
 	end
 
@@ -3141,18 +3153,43 @@ end)()
 		return luck, maxLuck, true
 	end
 
+	local function getAttachedHostCharacter()
+		local st = getStandModel()
+		if st and st.Parent and st.Parent:IsA("Model") and st.Parent ~= LocalPlayer.Character then
+			if Players:GetPlayerFromCharacter(st.Parent) or st.Parent:FindFirstChildOfClass("Humanoid") then
+				return st.Parent
+			end
+		end
+		if appMod.getPilotAttachState then
+			local pilotOn, _, attachedToTarget, tChar = appMod.getPilotAttachState()
+			if pilotOn and attachedToTarget and tChar then
+				return tChar
+			end
+		end
+		return nil
+	end
+
 	local function isPremonitionActive()
+		local hostChar = getAttachedHostCharacter()
+		if hostChar then
+			if hostChar:GetAttribute("Dodging") == "PremDodge" then
+				return true
+			end
+		end
 		local char = LocalPlayer.Character
 		if char and char:GetAttribute("Dodging") == "PremDodge" then
 			return true
 		end
-		if appMod.getPilotAttachState then
-			local pilotOn, _, attachedToTarget, tChar = appMod.getPilotAttachState()
-			if pilotOn and attachedToTarget and tChar and tChar:GetAttribute("Dodging") == "PremDodge" then
-				return true
-			end
-		end
 		return false
+	end
+
+	local function isEffectivePremonitionOnForCurrentTarget()
+		local hostChar = getAttachedHostCharacter()
+		if hostChar then
+			return hostChar:GetAttribute("Dodging") == "PremDodge"
+		end
+		local char = LocalPlayer.Character
+		return (char and char:GetAttribute("Dodging") == "PremDodge") == true
 	end
 
 	local function isTargetPremonitionReadyAndActive()
@@ -3298,18 +3335,19 @@ end)()
 		local ready, char, s1, s3 = isHeyYaReady()
 		if not ready or not s3 or s3.Value ~= "Premonition" then return false end
 		if s3:GetAttribute("OnCooldown") == true or s3:GetAttribute("InUse") == true then return false end
-		local curActive = isPremonitionActive()
+		local checkStateFn = (targetState == true) and isEffectivePremonitionOnForCurrentTarget or isPremonitionActive
+		local curActive = checkStateFn()
 		if curActive then
 			lastSawPremAt = os.clock()
 		end
 		if targetState ~= nil and curActive == targetState then return true end
 		-- Never turn Premonition OFF when caller asked to turn it ON, even if Dodging flickered momentarily
-		if targetState == true and (os.clock() - lastSawPremAt) < 2.0 then
+		if targetState == true and (os.clock() - lastSawPremAt) < 3.0 then
 			return false
 		end
 
 		local now = os.clock()
-		local minCooldown = (targetState == true) and 1.6 or 3.0
+		local minCooldown = (targetState == true) and 3.0 or 3.5
 		if (now - lastPremAttemptAt) < minCooldown then return false end
 
 		actionInFlight = true
@@ -3329,8 +3367,9 @@ end)()
 			if not isInstanceAlive() then return false end
 			ready, char, s1, s3 = isHeyYaReady()
 			if not ready or not s3 or s3:GetAttribute("OnCooldown") == true or s3:GetAttribute("InUse") == true then return false end
-			curActive = isPremonitionActive()
+			curActive = checkStateFn()
 			if targetState ~= nil and curActive == targetState then return true end
+			if targetState == true and (os.clock() - lastSawPremAt) < 3.0 then return false end
 
 			local combat = getCombatRemote()
 			if not combat then return false end
@@ -3343,29 +3382,34 @@ end)()
 			local t0 = os.clock()
 			while (os.clock() - t0) < PREM_HOLD_TIMEOUT do
 				if not isInstanceAlive() then break end
-				if isPremonitionActive() ~= curActive then
+				if checkStateFn() ~= curActive then
 					break
 				end
 				task.wait(0.04)
 			end
 
-			-- Never release early if not toggled yet; only release once >=0.42s elapsed or PremDodge flipped
+			-- Never release early if not toggled yet; only release once >=0.45s elapsed or PremDodge flipped
 			local elapsed = os.clock() - t0
-			if isPremonitionActive() == curActive and elapsed < 0.42 then
-				task.wait(0.42 - elapsed)
+			if checkStateFn() == curActive and elapsed < 0.45 then
+				task.wait(0.45 - elapsed)
 			end
 
 			hitCF, closest = getSkillAimArgs(LocalPlayer.Character)
 			combat:FireServer("ReleasedSkill", "Premonition", hitCF, false, closest, buildStatePayload(false))
-			task.wait(0.22)
+
+			-- Wait up to 0.5s after release for server PremDodge replication so high ping can't re-trigger
+			local tSettle = os.clock()
+			while checkStateFn() == curActive and (os.clock() - tSettle) < 0.5 do
+				task.wait(0.05)
+			end
 			lastPremAttemptAt = os.clock()
-			if isPremonitionActive() then
+			if checkStateFn() then
 				lastSawPremAt = lastPremAttemptAt
 				if targetState == true then
 					premAutoEnabledAtMax = true
 				end
 			end
-			return isPremonitionActive() ~= curActive
+			return checkStateFn() ~= curActive
 		end)
 		actionInFlight = false
 		emitStatusChange()
@@ -3386,7 +3430,8 @@ end)()
 
 		local ready, char, s1, s3 = isHeyYaReady()
 		local curStand = getStandModel()
-		if char ~= watchedChar or curStand ~= watchedStand then
+		local curHost = getAttachedHostCharacter()
+		if char ~= watchedChar or curStand ~= watchedStand or curHost ~= watchedHost then
 			if bindWatchers then pcall(bindWatchers) end
 		end
 
@@ -3467,7 +3512,7 @@ end)()
 			end
 			local effectivePremOn = (pilotOn and pilotTarget ~= "" and attachedToTarget) and isTargetPremonitionReadyAndActive() or premOn
 			if not effectivePremOn and not premAutoEnabledAtMax then
-				if (now - lastSawPremAt) >= 2.0 and (now - lastPremAttemptAt) >= 1.6 then
+				if (now - lastSawPremAt) >= 3.0 and (now - lastPremAttemptAt) >= 3.0 then
 					if s3 and s3.Value == "Premonition" and s3:GetAttribute("OnCooldown") ~= true and s3:GetAttribute("InUse") ~= true then
 						setCycleStatus(attachedToTarget and ("Applying Premonition to " .. pilotTarget .. "...") or "Max Luck reached! Enabling Premonition...")
 						task.spawn(function()
@@ -3619,6 +3664,7 @@ end)()
 
 		watchedChar = LocalPlayer.Character
 		watchedStand = getStandModel()
+		watchedHost = getAttachedHostCharacter()
 
 		local s1 = getSkillSlot("Skill1")
 		if s1 then
@@ -3669,6 +3715,27 @@ end)()
 			end))
 			table.insert(heyYaConns, st:GetAttributeChangedSignal("MaxLuck"):Connect(function()
 				emitStatusChange()
+			end))
+			table.insert(heyYaConns, st.AncestryChanged:Connect(function()
+				if not isInstanceAlive() then return end
+				emitStatusChange()
+				task.defer(function()
+					if bindWatchers then pcall(bindWatchers) end
+					pcall(stepHeyYaAutomation)
+				end)
+			end))
+		end
+
+		if watchedHost then
+			table.insert(heyYaConns, watchedHost:GetAttributeChangedSignal("Dodging"):Connect(function()
+				if not isInstanceAlive() then return end
+				if watchedHost and watchedHost:GetAttribute("Dodging") == "PremDodge" then
+					lastSawPremAt = os.clock()
+				end
+				emitStatusChange()
+				if autoBuildLuckOn or autoRebuildLuckOutOn or autoPremonitionMaxOn then
+					task.defer(stepHeyYaAutomation)
+				end
 			end))
 		end
 
@@ -4125,24 +4192,30 @@ end)()
 
 	local function getAttachedTarget(stand)
 		if not stand then return nil, nil, nil end
-		local pa = stand:FindFirstChild("PilotAttach")
-		if not pa then return nil, nil, nil end
-		local attachedChar = nil
 		local myChar = LocalPlayer.Character
-		for _, part in ipairs({
-			pa:IsA("JointInstance") and pa.Part0 or nil,
-			pa:IsA("JointInstance") and pa.Part1 or nil,
-		}) do
-			if part then
-				local mdl = part:FindFirstAncestorOfClass("Model")
-				if mdl and mdl ~= stand and mdl ~= myChar and mdl:FindFirstChildOfClass("Humanoid") then
-					attachedChar = mdl
-					break
+		local pa = stand:FindFirstChild("PilotAttach")
+		local attachedChar = nil
+		if pa then
+			for _, part in ipairs({
+				pa:IsA("JointInstance") and pa.Part0 or nil,
+				pa:IsA("JointInstance") and pa.Part1 or nil,
+			}) do
+				if part then
+					local mdl = part:FindFirstAncestorOfClass("Model")
+					if mdl and mdl ~= stand and mdl ~= myChar and mdl:FindFirstChildOfClass("Humanoid") then
+						attachedChar = mdl
+						break
+					end
 				end
 			end
 		end
+		if not attachedChar and stand.Parent and stand.Parent:IsA("Model") and stand.Parent ~= myChar then
+			if Players:GetPlayerFromCharacter(stand.Parent) or stand.Parent:FindFirstChildOfClass("Humanoid") then
+				attachedChar = stand.Parent
+			end
+		end
 		local attachedPlr = attachedChar and Players:GetPlayerFromCharacter(attachedChar) or nil
-		return pa, attachedPlr, attachedChar
+		return (pa or attachedChar ~= nil) and (pa or stand.Parent) or nil, attachedPlr, attachedChar
 	end
 
 	local function installMoveHook(controls)
