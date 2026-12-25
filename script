@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v102 + SBR v6)
+-- Stand Out • Merged Universal Script (Main Game v102 + SBR v7)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -62,7 +62,7 @@ end
 
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v6"
+_G.StandOutSBR_Version  = "v7"
 
 local function isAlive()
 	return _G.StandOutSBR_ActiveID == _INSTANCE_ID
@@ -1475,6 +1475,8 @@ local lootState = {
 	breachEsp   = false,
 	wildEsp     = false,
 	maxDistance = 1000,
+	orderSeq    = 0,
+	seenOrder   = {},
 }
 
 makeSection(tabLoot.body, "Loot, Supplies & Wildlife ESP", 1)
@@ -1544,6 +1546,7 @@ local tabPlayers = addTab("Players & Bosses", 3)
 local playerState = {
 	playerEsp     = false,
 	desertBossEsp = true,
+	botEsp        = false,
 	spectating    = nil,
 }
 
@@ -1814,11 +1817,16 @@ makeToggle(tabPlayers.body, "Desert Bosses ESP", true, 3, function(v)
 	if not v then clearAllEspPrefix("boss_esp_") end
 	if refreshPlayersImmediate then refreshPlayersImmediate() end
 end)
+makeToggle(tabPlayers.body, "Race Bots ESP", false, 4, function(v)
+	playerState.botEsp = v
+	if not v then clearAllEspPrefix("bot_esp_") end
+	if refreshPlayersImmediate then refreshPlayersImmediate() end
+end)
 do
 	local specLeaderBtnBar = Instance.new("Frame")
 	specLeaderBtnBar.Size = UDim2.new(1, 0, 0, 30)
 	specLeaderBtnBar.BackgroundTransparency = 1
-	specLeaderBtnBar.LayoutOrder = 4
+	specLeaderBtnBar.LayoutOrder = 5
 	specLeaderBtnBar.Parent = tabPlayers.body
 	local specLeaderBtn = Instance.new("TextButton")
 	specLeaderBtn.Text = "Spectate Leader (#1)"
@@ -1847,7 +1855,7 @@ do
 	stopSpecTabBtn.MouseButton1Click:Connect(function() setSpectate(nil) end)
 end
 
-makeSection(tabPlayers.body, "Racers (Sorted by Race Place)", 5)
+makeSection(tabPlayers.body, "Racers (Sorted by Race Place)", 6)
 local playerFilterBox = Instance.new("TextBox")
 playerFilterBox.PlaceholderText = "Filter player or Stand name..."
 playerFilterBox.Text = ""
@@ -1860,7 +1868,7 @@ playerFilterBox.BackgroundColor3 = C_PANEL
 playerFilterBox.BorderSizePixel = 0
 playerFilterBox.Size = UDim2.new(1, 0, 0, 26)
 playerFilterBox.TextXAlignment = Enum.TextXAlignment.Left
-playerFilterBox.LayoutOrder = 6
+playerFilterBox.LayoutOrder = 7
 playerFilterBox.Parent = tabPlayers.body
 corner(playerFilterBox, 6)
 stroke(playerFilterBox, C_STROKE, 1, 0.35)
@@ -1872,7 +1880,7 @@ local playerListBox = Instance.new("Frame")
 playerListBox.Size = UDim2.new(1, 0, 0, 32)
 playerListBox.AutomaticSize = Enum.AutomaticSize.Y
 playerListBox.BackgroundTransparency = 1
-playerListBox.LayoutOrder = 7
+playerListBox.LayoutOrder = 8
 playerListBox.Parent = tabPlayers.body
 do
 	local playerListLayout = Instance.new("UIListLayout")
@@ -1939,6 +1947,7 @@ local mountState = {
 	speedScale         = 1.0,
 	tactileHandling    = true,
 	antiKnock          = false,
+	antiRagdoll        = true,
 	noOilSlip          = false,
 	unlockZoom         = false,
 	clearClimate       = false,
@@ -1950,7 +1959,12 @@ local mountState = {
 	noclipOn           = false,
 	lastRiddenMount    = nil,
 	lastDismountAt     = 0,
+	wasMounted         = false,
+	reboardUntil       = 0,
+	reboardCount       = 0,
+	lastShotAt         = 0,
 	flyingMountBody    = nil,
+	setAntiRagdoll     = nil,
 }
 
 local applyMountSpeedScale, origInOil, origFall, origMaxZoom, setInstantPrompts, setAntiKnockStates
@@ -2047,23 +2061,173 @@ do
 
 	origInOil = MountMotion.InOil
 	origFall = MountMotion.Fall
-	setAntiKnockStates = function(enabled)
-		mountState.antiKnock = enabled
+	local function updateMountMotionShield()
+		local blockFall = mountState.antiKnock or mountState.antiRagdoll
 		if origFall then
-			MountMotion.Fall = enabled and function() end or origFall
+			MountMotion.Fall = blockFall and function() end or origFall
 		end
 		if origInOil then
-			MountMotion.InOil = (enabled or mountState.noOilSlip) and function() return false end or origInOil
+			MountMotion.InOil = (mountState.antiKnock or mountState.noOilSlip) and function() return false end or origInOil
 		end
+		local hooks = _G.StandOutSBR_Hooks
+		if hooks then
+			hooks.antiKnock = mountState.antiKnock
+			hooks.antiRagdoll = mountState.antiRagdoll
+		end
+	end
+	setAntiKnockStates = function(enabled)
+		mountState.antiKnock = enabled
+		if not enabled and not mountState.antiRagdoll then
+			mountState.reboardUntil = 0
+		end
+		updateMountMotionShield()
 		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-		if hum then
+		if hum and not enabled and not mountState.antiRagdoll then
 			pcall(function()
-				hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, not enabled)
-				hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, not enabled)
+				hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, true)
+				hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
+				hum:SetStateEnabled(Enum.HumanoidStateType.Physics, true)
 			end)
 		end
 	end
+	mountState.setAntiRagdoll = function(enabled)
+		mountState.antiRagdoll = enabled
+		updateMountMotionShield()
+		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			pcall(function()
+				local allow = not (enabled or (mountState.antiKnock and mountState.wasMounted))
+				hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, allow)
+				hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, allow)
+				hum:SetStateEnabled(Enum.HumanoidStateType.Physics, not enabled)
+				if enabled and not mountState.flyOn then
+					hum.PlatformStand = false
+					hum.AutoRotate = true
+				end
+			end)
+		end
+	end
+
+	-- Weapon / Mount Recoil & Knockoff Protection Hooks (single idempotent global install)
+	do
+		local weaponRemote = sbrFolder:FindFirstChild("Weapons") and sbrFolder.Weapons:FindFirstChild("Remotes") and sbrFolder.Weapons.Remotes:FindFirstChild("Weapon")
+		local hooks = _G.StandOutSBR_Hooks
+		if not hooks then
+			hooks = {
+				active = true,
+				hookedConns = setmetatable({}, { __mode = "k" }),
+				namecallInstalled = false,
+			}
+			_G.StandOutSBR_Hooks = hooks
+		end
+		hooks.active = true
+		hooks.mountRemote = mountRemote
+		hooks.weaponRemote = weaponRemote
+		hooks.antiKnock = mountState.antiKnock
+		hooks.antiRagdoll = mountState.antiRagdoll
+		hooks.onDismount = function()
+			mountState.lastDismountAt = os.clock()
+			mountState.wasMounted = false
+			mountState.reboardUntil = 0
+			mountState.reboardCount = 0
+		end
+		hooks.onWeaponFire = function()
+			local now = os.clock()
+			mountState.lastShotAt = now
+			if mountState.antiRagdoll then
+				local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+				local seat = hum and hum.SeatPart
+				local mMdl = seat and seat.Parent
+				if mMdl and mMdl:IsA("Model") and mMdl:FindFirstChild("Body") then
+					mountState.lastRiddenMount = mMdl
+					mountState.wasMounted = true
+					mountState.reboardUntil = now + 2.0
+					mountState.reboardCount = 0
+				end
+			end
+		end
+		hooks.getHrp = function()
+			local ch = LocalPlayer.Character
+			return ch and ch:FindFirstChild("HumanoidRootPart")
+		end
+
+		if not hooks.namecallInstalled and hookmetamethod and getnamecallmethod then
+			hooks.namecallInstalled = true
+			local origNamecall
+			origNamecall = hookmetamethod(game, "__namecall", newcclosure and newcclosure(function(self, ...)
+				local h = _G.StandOutSBR_Hooks
+				if h and h.active and not (checkcaller and checkcaller()) then
+					local method = getnamecallmethod()
+					if method == "FireServer" or method == "fireServer" then
+						local a1 = select(1, ...)
+						if self == h.mountRemote and a1 == "Dismount" and h.onDismount then
+							pcall(h.onDismount)
+						elseif self == h.weaponRemote and a1 == "Fire" and h.onWeaponFire then
+							pcall(h.onWeaponFire)
+						end
+					elseif method == "ApplyImpulse" and h.antiRagdoll and h.getHrp and self == h.getHrp() then
+						return
+					end
+				end
+				return origNamecall(self, ...)
+			end) or function(self, ...)
+				local h = _G.StandOutSBR_Hooks
+				if h and h.active and not (checkcaller and checkcaller()) then
+					local method = getnamecallmethod()
+					if method == "FireServer" or method == "fireServer" then
+						local a1 = select(1, ...)
+						if self == h.mountRemote and a1 == "Dismount" and h.onDismount then
+							pcall(h.onDismount)
+						elseif self == h.weaponRemote and a1 == "Fire" and h.onWeaponFire then
+							pcall(h.onWeaponFire)
+						end
+					elseif method == "ApplyImpulse" and h.antiRagdoll and h.getHrp and self == h.getHrp() then
+						return
+					end
+				end
+				return origNamecall(self, ...)
+			end)
+		end
+
+		if getconnections and hookfunction then
+			if weaponRemote then
+				pcall(function()
+					for _, conn in ipairs(getconnections(weaponRemote.OnClientEvent)) do
+						if conn.Function and not hooks.hookedConns[conn.Function] then
+							hooks.hookedConns[conn.Function] = true
+							local origFn
+							origFn = hookfunction(conn.Function, function(arg1, ...)
+								local h = _G.StandOutSBR_Hooks
+								if h and h.active and h.antiRagdoll and arg1 == "Pushback" then
+									return
+								end
+								return origFn(arg1, ...)
+							end)
+						end
+					end
+				end)
+			end
+			pcall(function()
+				for _, conn in ipairs(getconnections(mountRemote.OnClientEvent)) do
+					if conn.Function and not hooks.hookedConns[conn.Function] then
+						hooks.hookedConns[conn.Function] = true
+						local origFn
+						origFn = hookfunction(conn.Function, function(arg1, ...)
+							local h = _G.StandOutSBR_Hooks
+							if h and h.active and (h.antiKnock or h.antiRagdoll) and (arg1 == "Thrown" or arg1 == "Fall") then
+								return
+							end
+							return origFn(arg1, ...)
+						end)
+					end
+				end
+			end)
+		end
+		updateMountMotionShield()
+	end
+
 	registerCleanup(function()
+		if _G.StandOutSBR_Hooks then _G.StandOutSBR_Hooks.active = false end
 		if origInOil then MountMotion.InOil = origInOil end
 		if origFall then MountMotion.Fall = origFall end
 		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
@@ -2071,17 +2235,37 @@ do
 			pcall(function()
 				hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, true)
 				hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
+				hum:SetStateEnabled(Enum.HumanoidStateType.Physics, true)
 			end)
 		end
 	end)
 
 	-- Track intentional Dismount input so No Mount Knockoff never fights manual dismounting
-	trackConn(UserInputService.InputBegan:Connect(function(inp, gp)
-		if gp or UserInputService:GetFocusedTextBox() then return end
-		if inp.KeyCode == Enum.KeyCode.H or inp.KeyCode == Enum.KeyCode.Backspace then
-			mountState.lastDismountAt = os.clock()
-		end
-	end))
+	do
+		local dismountKey = Enum.KeyCode.H
+		pcall(function()
+			local mh = LocalPlayer:FindFirstChild("PlayerScripts")
+				and LocalPlayer.PlayerScripts:FindFirstChild("SBR")
+				and LocalPlayer.PlayerScripts.SBR:FindFirstChild("Mounts")
+				and LocalPlayer.PlayerScripts.SBR.Mounts:FindFirstChild("MountHost")
+			if mh then
+				local okM, mod = pcall(require, mh)
+				if okM and type(mod) == "table" and type(mod.MountKey) == "function" then
+					local k = mod.MountKey("Dismount")
+					if typeof(k) == "EnumItem" then dismountKey = k end
+				end
+			end
+		end)
+		trackConn(UserInputService.InputBegan:Connect(function(inp, gp)
+			if gp or UserInputService:GetFocusedTextBox() then return end
+			if inp.KeyCode == dismountKey or inp.KeyCode == Enum.KeyCode.H or inp.KeyCode == Enum.KeyCode.Backspace then
+				mountState.lastDismountAt = os.clock()
+				mountState.wasMounted = false
+				mountState.reboardUntil = 0
+				mountState.reboardCount = 0
+			end
+		end))
+	end
 
 	origMaxZoom = LocalPlayer.CameraMaxZoomDistance
 	registerCleanup(function()
@@ -2171,26 +2355,31 @@ end)
 makeToggle(tabMount.body, "No Mount Knockoff", false, 6, function(v)
 	setAntiKnockStates(v)
 end)
-makeToggle(tabMount.body, "No Oil Slip", false, 7, function(v)
+makeToggle(tabMount.body, "No Recoil Knockdown / Ragdoll", true, 7, function(v)
+	if mountState.setAntiRagdoll then mountState.setAntiRagdoll(v) end
+end)
+makeToggle(tabMount.body, "No Oil Slip", false, 8, function(v)
 	mountState.noOilSlip = v
 	if origInOil then
 		MountMotion.InOil = (v or mountState.antiKnock) and function() return false end or origInOil
 	end
 end)
-makeButton(tabMount.body, "Whistle Mount", 8, C_ACCENT, function()
+makeButton(tabMount.body, "Whistle Mount", 9, C_ACCENT, function()
 	pcall(function() mountRemote:FireServer("Whistle") end)
 end)
-makeButton(tabMount.body, "Dismount Mount", 9, C_PANEL, function()
+makeButton(tabMount.body, "Dismount Mount", 10, C_PANEL, function()
 	mountState.lastDismountAt = os.clock()
+	mountState.wasMounted = false
+	mountState.reboardUntil = 0
 	pcall(function() mountRemote:FireServer("Dismount") end)
 end)
 
-makeSection(tabMount.body, "Visuals & Movement", 10)
-makeToggle(tabMount.body, "Unlock Camera Zoom", false, 11, function(v)
+makeSection(tabMount.body, "Visuals & Movement", 11)
+makeToggle(tabMount.body, "Unlock Camera Zoom", false, 12, function(v)
 	mountState.unlockZoom = v
 	LocalPlayer.CameraMaxZoomDistance = v and 100000 or origMaxZoom
 end)
-makeToggle(tabMount.body, "Clear Fog & Vignette", false, 12, function(v)
+makeToggle(tabMount.body, "Clear Fog & Vignette", false, 13, function(v)
 	mountState.clearClimate = v
 	if v then
 		Lighting.FogEnd = 100000
@@ -2198,27 +2387,27 @@ makeToggle(tabMount.body, "Clear Fog & Vignette", false, 12, function(v)
 		if atmo then atmo.Density = 0 end
 	end
 end)
-makeToggle(tabMount.body, "Instant Interactions", false, 13, function(v)
+makeToggle(tabMount.body, "Instant Interactions", false, 14, function(v)
 	setInstantPrompts(v)
 end)
-makeToggle(tabMount.body, "Walkspeed Override", false, 14, function(v)
+makeToggle(tabMount.body, "Walkspeed Override", false, 15, function(v)
 	mountState.walkspeedOn = v
 	if not v then
 		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 		if hum then hum.WalkSpeed = 16 end
 	end
 end)
-makeSlider(tabMount.body, "Walkspeed", 16, 120, 32, "%.0f", 15, function(v)
+makeSlider(tabMount.body, "Walkspeed", 16, 120, 32, "%.0f", 16, function(v)
 	mountState.walkspeedVal = v
 end)
-makeToggle(tabMount.body, "Fly (Works on Horse)", false, 16, function(v)
+makeToggle(tabMount.body, "Fly (Works on Horse)", false, 17, function(v)
 	mountState.flyOn = v
 	if not v then stopFly() end
 end)
-makeSlider(tabMount.body, "Fly Speed", 20, 250, 75, "%.0f", 17, function(v)
+makeSlider(tabMount.body, "Fly Speed", 20, 250, 75, "%.0f", 18, function(v)
 	mountState.flySpeed = v
 end)
-makeToggle(tabMount.body, "Noclip", false, 18, function(v)
+makeToggle(tabMount.body, "Noclip", false, 19, function(v)
 	mountState.noclipOn = v
 end)
 
@@ -3402,9 +3591,28 @@ local function refreshLootTab(myPos)
 		if string.sub(tostring(k), 1, 10) == "loot_wild_" and not seenWild[k] then clearEspKey(k) end
 	end
 
+	local presentRowIds = {}
+	for _, ent in ipairs(listEntries) do
+		presentRowIds[ent.rowId] = true
+		if not lootState.seenOrder[ent.rowId] then
+			lootState.orderSeq += 1
+			lootState.seenOrder[ent.rowId] = lootState.orderSeq
+		end
+	end
+	for rid in pairs(lootState.seenOrder) do
+		if not presentRowIds[rid] then
+			lootState.seenOrder[rid] = nil
+		end
+	end
+
 	if activeTab ~= tabLoot then return end
 	local filt = string.lower(lootFilterBox.Text or "")
-	table.sort(listEntries, function(a, b) return a.dist < b.dist end)
+	table.sort(listEntries, function(a, b)
+		local oa = lootState.seenOrder[a.rowId] or 1e9
+		local ob = lootState.seenOrder[b.rowId] or 1e9
+		if oa ~= ob then return oa < ob end
+		return a.rowId < b.rowId
+	end)
 	local filtered = {}
 	for _, ent in ipairs(listEntries) do
 		if filt == "" or string.find(string.lower(ent.title), filt, 1, true) then
@@ -3502,6 +3710,51 @@ local function refreshPlayersTab(myPos)
 	end
 	for k in pairs(espRegistry) do
 		if string.sub(tostring(k), 1, 9) == "boss_esp_" and not seenBoss[k] then clearEspKey(k) end
+	end
+
+	-- Race Bots (Pilot mounts in workspace.Game.Mounts)
+	local seenBots = {}
+	if playerState.botEsp or activeTab == tabPlayers then
+		local wsGame = workspace:FindFirstChild("Game")
+		local mountsFolder = wsGame and wsGame:FindFirstChild("Mounts")
+		if mountsFolder then
+			for _, m in ipairs(mountsFolder:GetChildren()) do
+				local pilot = m:FindFirstChild("Pilot")
+				if pilot and pilot:IsA("Model") then
+					local hum = pilot:FindFirstChildOfClass("Humanoid")
+					local anchor = pilot:FindFirstChild("Head") or pilot:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Body")
+					local pos = anchor and anchor.Position or getTargetPos(pilot) or getTargetPos(m)
+					if pos and anchor and (not hum or hum.Health > 0) then
+						local dist = myPos and math.round((pos - myPos).Magnitude) or 0
+						local botName = (hum and hum.DisplayName ~= "" and hum.DisplayName) or m:GetAttribute("MountName") or "Race Bot"
+						local hp = hum and math.round(hum.Health) or 100
+						local maxHp = (hum and hum.MaxHealth > 0) and hum.MaxHealth or 120
+						local key = "bot_esp_" .. getInstKey(m)
+						seenBots[key] = true
+						if playerState.botEsp and dist <= hlOpts.playerRange then
+							upsertEsp(key, anchor, "[BOT] " .. botName, tostring(m:GetAttribute("MountName") or "Horse"), Color3.fromRGB(255, 165, 65), false, pilot, {
+								hpFrac = hum and (hp / maxHp) or nil,
+								hpText = hum and (tostring(hp) .. " HP") or nil,
+							})
+						elseif playerState.botEsp then
+							clearEspKey(key)
+						end
+						table.insert(listEntries, {
+							rowId = key,
+							place = 998,
+							dist = dist,
+							title = "[BOT] " .. botName,
+							sub = string.format("HP:%d • %s", hp, tostring(m:GetAttribute("MountName") or "Horse")),
+							col = Color3.fromRGB(255, 165, 65),
+							pos = pos,
+						})
+					end
+				end
+			end
+		end
+	end
+	for k in pairs(espRegistry) do
+		if string.sub(tostring(k), 1, 8) == "bot_esp_" and not seenBots[k] then clearEspKey(k) end
 	end
 
 	if activeTab ~= tabPlayers then return end
@@ -3668,9 +3921,25 @@ do
 		local mountMdl = seat and seat.Parent
 		local isMounted = (mountMdl ~= nil and mountMdl:IsA("Model") and mountMdl:FindFirstChild("Body") ~= nil)
 		local mountBody = isMounted and mountMdl:FindFirstChild("Body") or nil
+		local now = os.clock()
 
-		if isMounted and mountMdl:GetAttribute("Owner") == LocalPlayer.UserId then
+		if isMounted and (mountMdl:GetAttribute("Owner") == LocalPlayer.UserId or mountMdl:GetAttribute("Rider") == LocalPlayer.UserId) then
 			mountState.lastRiddenMount = mountMdl
+		end
+
+		-- Track only abnormal unmount transitions (never spam Board/Sit while walking or using consumables)
+		if isMounted then
+			mountState.wasMounted = true
+			mountState.reboardUntil = 0
+			mountState.reboardCount = 0
+		elseif mountState.wasMounted then
+			mountState.wasMounted = false
+			local dismountedManually = (now - mountState.lastDismountAt) <= 1.5
+			local shotRecently = (now - mountState.lastShotAt) <= 1.35
+			if not dismountedManually and hum and hum.Health > 0 and (mountState.antiKnock or (mountState.antiRagdoll and shotRecently)) then
+				mountState.reboardUntil = now + 2.0
+				mountState.reboardCount = 0
+			end
 		end
 
 		if hum and mountState.walkspeedOn and not seat then
@@ -3687,24 +3956,81 @@ do
 			end
 		end
 
-		-- No Mount Knockoff: block Ragdoll/FallingDown states & auto-remount if bumped off without pressing Dismount
-		if mountState.antiKnock and hum then
-			local st = hum:GetState()
-			if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.FallingDown then
-				hum:ChangeState(Enum.HumanoidStateType.Running)
+		-- No Mount Knockoff & Anti-Ragdoll / Recoil Knockdown Shield
+		do
+			local protectMount = mountState.antiKnock and (isMounted or now < mountState.reboardUntil)
+			local protectRagdoll = mountState.antiRagdoll or protectMount
+			if hum and protectRagdoll then
+				pcall(function()
+					hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+					hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+					hum:SetStateEnabled(Enum.HumanoidStateType.Physics, false)
+				end)
+				local st = hum:GetState()
+				if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Physics then
+					hum:ChangeState(isMounted and Enum.HumanoidStateType.Seated or Enum.HumanoidStateType.Running)
+				end
+				if mountState.antiRagdoll and not mountState.flyOn then
+					if hum.PlatformStand then hum.PlatformStand = false end
+					if not hum.AutoRotate then hum.AutoRotate = true end
+				end
 			end
-			if not seat and mountState.lastRiddenMount and mountState.lastRiddenMount.Parent and hrp then
-				local lm = mountState.lastRiddenMount
-				local now = os.clock()
-				if (now - mountState.lastDismountAt) > 2.2 and (now - lastKnockRetry) > 0.25 then
-					local lBody = lm:FindFirstChild("Body")
-					local lSeat = lm:FindFirstChild("Seat")
-					if lBody and lSeat and (lBody.Position - hrp.Position).Magnitude <= 38 and not lm:GetAttribute("Knocked") then
-						lastKnockRetry = now
-						pcall(function() mountRemote:FireServer("Board", lm) end)
-						pcall(function() lSeat:Sit(hum) end)
+
+			if mountState.antiRagdoll and char then
+				local torso = char:FindFirstChild("Torso")
+				if torso then
+					for _, c in ipairs(torso:GetChildren()) do
+						if c:IsA("BallSocketConstraint") then
+							if c.Enabled then c.Enabled = false end
+						elseif c:IsA("Motor6D") then
+							if not c.Enabled and (c.Name == "Right Shoulder" or c.Name == "Left Shoulder" or c.Name == "Right Hip" or c.Name == "Left Hip" or c.Name == "Neck") then
+								c.Enabled = true
+							end
+						end
 					end
 				end
+				for _, container in ipairs({ hrp, torso }) do
+					if container then
+						for _, bm in ipairs(container:GetChildren()) do
+							if bm ~= flyBV and bm ~= flyBG and (bm:IsA("BodyVelocity") or bm:IsA("LinearVelocity") or bm:IsA("BodyAngularVelocity")) then
+								local ln = string.lower(bm.Name)
+								if string.find(ln, "knockback", 1, true) or string.find(ln, "pushback", 1, true) or string.find(ln, "slam", 1, true) or string.find(ln, "ragdoll", 1, true) then
+									bm:Destroy()
+								end
+							end
+						end
+					end
+				end
+				if hrp and (now - mountState.lastShotAt) <= 1.35 then
+					if hrp.AssemblyAngularVelocity.Magnitude > 8 then
+						hrp.AssemblyAngularVelocity = Vector3.zero
+					end
+					if not isMounted and not mountState.flyOn and hum then
+						local vel = hrp.AssemblyLinearVelocity
+						local horiz = math.sqrt(vel.X * vel.X + vel.Z * vel.Z)
+						local maxHoriz = math.max(hum.WalkSpeed + 18, 42)
+						if horiz > maxHoriz or vel.Y > 22 then
+							hrp.AssemblyLinearVelocity = Vector3.new(0, math.min(vel.Y, 0), 0)
+						end
+					end
+				end
+			end
+
+			if not seat and now < mountState.reboardUntil and mountState.reboardCount < 8 and mountState.lastRiddenMount and mountState.lastRiddenMount.Parent and hrp and hum and hum.Health > 0 then
+				local lm = mountState.lastRiddenMount
+				local retryCd = ((now - mountState.lastShotAt) <= 1.4) and 0.06 or 0.22
+				local lBody = lm:FindFirstChild("Body")
+				local lSeat = lm:FindFirstChild("Seat")
+				if not lBody or not lSeat or (lBody.Position - hrp.Position).Magnitude > 48 then
+					mountState.reboardUntil = 0
+				elseif not lm:GetAttribute("Knocked") and (now - mountState.lastDismountAt) > 1.5 and (now - lastKnockRetry) > retryCd then
+					lastKnockRetry = now
+					mountState.reboardCount += 1
+					pcall(function() mountRemote:FireServer("Board", lm) end)
+					pcall(function() lSeat:Sit(hum) end)
+				end
+			elseif now >= mountState.reboardUntil then
+				mountState.reboardUntil = 0
 			end
 		end
 
