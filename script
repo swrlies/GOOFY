@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v102 + SBR v7)
+-- Stand Out • Merged Universal Script (Main Game v102 + SBR v10)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -62,7 +62,7 @@ end
 
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v7"
+_G.StandOutSBR_Version  = "v10"
 
 local function isAlive()
 	return _G.StandOutSBR_ActiveID == _INSTANCE_ID
@@ -82,6 +82,84 @@ local function registerCleanup(fn)
 	if type(fn) == "function" then
 		table.insert(cleanupCallbacks, fn)
 	end
+end
+
+--=====================================================================
+-- 1B. Auto-Save & Auto-Load Persistent Config (StandOut_Configs/sbr_config.json)
+--=====================================================================
+local cfgStore
+do
+	local HttpService = game:GetService("HttpService")
+	local DIR = "StandOut_Configs"
+	local PATH = DIR .. "/sbr_config.json"
+	local raw = {}
+	if type(isfile) == "function" and type(readfile) == "function" then
+		local okI, exists = pcall(isfile, PATH)
+		if okI and exists then
+			local okR, txt = pcall(readfile, PATH)
+			if okR and type(txt) == "string" and txt ~= "" then
+				local okD, dec = pcall(function() return HttpService:JSONDecode(txt) end)
+				if okD and type(dec) == "table" then
+					raw = dec
+				end
+			end
+		end
+	end
+	if raw["_v10CarrierFix"] ~= true then
+		raw["tog:Carrier Highlights"] = false
+		raw["_v10CarrierFix"] = true
+	end
+	cfgStore = {
+		raw = raw,
+		controls = {},
+		loading = false,
+		saveQueued = false,
+	}
+	function cfgStore.reg(key, getFn, setFn)
+		if type(key) ~= "string" then return end
+		cfgStore.controls[key] = { get = getFn, set = setFn }
+	end
+	function cfgStore.saveNow()
+		if cfgStore.loading or type(writefile) ~= "function" then return end
+		local data = { _v10CarrierFix = true }
+		for k, c in pairs(cfgStore.controls) do
+			local ok, val = pcall(c.get)
+			if ok and val ~= nil then
+				data[k] = val
+			end
+		end
+		pcall(function()
+			if type(isfolder) == "function" and type(makefolder) == "function" then
+				if not isfolder(DIR) then makefolder(DIR) end
+			end
+			writefile(PATH, HttpService:JSONEncode(data))
+		end)
+	end
+	function cfgStore.scheduleSave()
+		if cfgStore.loading or cfgStore.saveQueued then return end
+		cfgStore.saveQueued = true
+		task.delay(0.15, function()
+			cfgStore.saveQueued = false
+			if isAlive() then cfgStore.saveNow() end
+		end)
+	end
+	function cfgStore.applyLoaded()
+		if type(cfgStore.raw) ~= "table" or next(cfgStore.raw) == nil then return end
+		cfgStore.loading = true
+		for k, val in pairs(cfgStore.raw) do
+			local c = cfgStore.controls[k]
+			if c and c.set then
+				pcall(c.set, val)
+			end
+		end
+		cfgStore.loading = false
+	end
+	trackConn(LocalPlayer.OnTeleport:Connect(function()
+		pcall(cfgStore.saveNow)
+	end))
+	registerCleanup(function()
+		pcall(cfgStore.saveNow)
+	end)
 end
 
 --=====================================================================
@@ -651,8 +729,9 @@ local function makeToggle(parent, labelText, defaultOn, order, onChanged)
 		state = (on == true)
 		track.BackgroundColor3 = state and C_OK or C_ROW
 		knob.Position = state and UDim2.fromOffset(22, 2) or UDim2.fromOffset(2, 2)
-		if fire ~= false and onChanged then
-			task.spawn(onChanged, state)
+		if fire ~= false then
+			if onChanged then task.spawn(onChanged, state) end
+			if cfgStore then cfgStore.scheduleSave() end
 		end
 	end
 
@@ -660,11 +739,17 @@ local function makeToggle(parent, labelText, defaultOn, order, onChanged)
 		setState(not state, true)
 	end)
 
-	return {
+	local obj = {
 		frame = row,
 		getState = function() return state end,
 		setState = setState,
 	}
+	if cfgStore and type(labelText) == "string" then
+		cfgStore.reg("tog:" .. labelText, function() return state end, function(v)
+			if type(v) == "boolean" then setState(v, true) end
+		end)
+	end
+	return obj
 end
 
 local function makeSlider(parent, labelText, minV, maxV, defaultV, fmtStr, order, onChanged)
@@ -733,6 +818,7 @@ local function makeSlider(parent, labelText, minV, maxV, defaultV, fmtStr, order
 		barFill.Size = UDim2.fromScale(frac, 1)
 		valLbl.Text = string.format(fmtStr or "%.1f", val)
 		if onChanged then onChanged(val) end
+		if cfgStore then cfgStore.scheduleSave() end
 	end
 
 	hit.InputBegan:Connect(function(inp)
@@ -752,7 +838,7 @@ local function makeSlider(parent, labelText, minV, maxV, defaultV, fmtStr, order
 		end
 	end))
 
-	return {
+	local sObj = {
 		frame = card,
 		getValue = function() return val end,
 		setValue = function(v)
@@ -761,8 +847,15 @@ local function makeSlider(parent, labelText, minV, maxV, defaultV, fmtStr, order
 			barFill.Size = UDim2.fromScale(f, 1)
 			valLbl.Text = string.format(fmtStr or "%.1f", val)
 			if onChanged then onChanged(val) end
+			if cfgStore then cfgStore.scheduleSave() end
 		end,
 	}
+	if cfgStore and type(labelText) == "string" then
+		cfgStore.reg("sld:" .. labelText, function() return val end, function(v)
+			if type(v) == "number" then sObj.setValue(v) end
+		end)
+	end
+	return sObj
 end
 
 local function makeButton(parent, text, order, col, onClick)
@@ -1359,7 +1452,7 @@ local corpseState = {
 	groundEsp        = true,
 	showOnSaddle     = true,
 	carrierEsp       = true,
-	carrierHighlight = true,
+	carrierHighlight = false,
 	carrierColorIdx  = 1,
 	spawnNodeEsp     = false,
 	spawnAlerts      = true,
@@ -1434,10 +1527,10 @@ makeToggle(tabCorpse.body, "Corpse Spawn Nodes ESP", false, 6, function(v)
 	if not v then clearAllEspPrefix("corpse_node_") end
 	if refreshCorpseImmediate then refreshCorpseImmediate() end
 end)
-makeToggle(tabCorpse.body, "Spawn Alert Toast", true, 7, function(v)
+makeToggle(tabCorpse.body, "Corpse Part Spawn Alerts", true, 7, function(v)
 	corpseState.spawnAlerts = v
 end)
-local openMiscHlBtn = makeButton(tabCorpse.body, "Highlight Options -> Misc / Settings", 8, C_PANEL, function()
+local openMiscHlBtn = makeButton(tabCorpse.body, "Highlight Options", 8, C_PANEL, function()
 	if tabMiscRef then selectTab(tabMiscRef) end
 end)
 
@@ -1544,10 +1637,11 @@ end
 --=====================================================================
 local tabPlayers = addTab("Players & Bosses", 3)
 local playerState = {
-	playerEsp     = false,
-	desertBossEsp = true,
-	botEsp        = false,
-	spectating    = nil,
+	playerEsp          = false,
+	desertBossEsp      = true,
+	botEsp             = false,
+	highlightedPlayers = {},
+	spectating         = nil,
 }
 
 -- Floating Spectator HUD Bar (stays visible even if Main window is collapsed)
@@ -1894,64 +1988,18 @@ end
 --=====================================================================
 local tabMount = addTab("Mount & Survival", 4)
 
-makeSection(tabMount.body, "Live Race, Survival & Mount Stats", 1)
-local statLine1, statLine2, statLine3
-do
-	local statsCard = Instance.new("Frame")
-	statsCard.Size = UDim2.new(1, 0, 0, 84)
-	statsCard.BackgroundColor3 = C_PANEL
-	statsCard.BackgroundTransparency = 0
-	statsCard.BorderSizePixel = 0
-	statsCard.LayoutOrder = 2
-	statsCard.Parent = tabMount.body
-	corner(statsCard, 6)
-	stroke(statsCard, C_STROKE, 1, 0.45)
-
-	statLine1 = Instance.new("TextLabel")
-	statLine1.Text = "Place: - | Lives: - | Points: 0 | Bucks: 0"
-	statLine1.Font = Enum.Font.GothamBold
-	statLine1.TextSize = 11
-	statLine1.TextColor3 = C_TEXT
-	statLine1.BackgroundTransparency = 1
-	statLine1.Position = UDim2.fromOffset(10, 6)
-	statLine1.Size = UDim2.new(1, -20, 0, 20)
-	statLine1.TextXAlignment = Enum.TextXAlignment.Left
-	statLine1.Parent = statsCard
-
-	statLine2 = Instance.new("TextLabel")
-	statLine2.Text = "Hunger: - | Thirst: - | Temp: - | Danger: -"
-	statLine2.Font = Enum.Font.Gotham
-	statLine2.TextSize = 11
-	statLine2.TextColor3 = C_ACCENT_SOFT
-	statLine2.BackgroundTransparency = 1
-	statLine2.Position = UDim2.fromOffset(10, 30)
-	statLine2.Size = UDim2.new(1, -20, 0, 20)
-	statLine2.TextXAlignment = Enum.TextXAlignment.Left
-	statLine2.Parent = statsCard
-
-	statLine3 = Instance.new("TextLabel")
-	statLine3.Text = "Mount: None"
-	statLine3.Font = Enum.Font.Gotham
-	statLine3.TextSize = 11
-	statLine3.TextColor3 = C_OK
-	statLine3.BackgroundTransparency = 1
-	statLine3.Position = UDim2.fromOffset(10, 54)
-	statLine3.Size = UDim2.new(1, -20, 0, 20)
-	statLine3.TextXAlignment = Enum.TextXAlignment.Left
-	statLine3.TextTruncate = Enum.TextTruncate.AtEnd
-	statLine3.Parent = statsCard
-end
-
 -- Mount Boost Hook
 local mountState = {
+	mountEsp           = false,
 	speedScale         = 1.0,
 	tactileHandling    = true,
 	antiKnock          = false,
 	antiRagdoll        = true,
 	noOilSlip          = false,
+	noDustWind         = false,
 	unlockZoom         = false,
 	clearClimate       = false,
-	instantHold        = false,
+	instantHold        = true,
 	walkspeedOn        = false,
 	walkspeedVal       = 16,
 	flyOn              = false,
@@ -1965,6 +2013,8 @@ local mountState = {
 	lastShotAt         = 0,
 	flyingMountBody    = nil,
 	setAntiRagdoll     = nil,
+	applyNoDustWind    = nil,
+	refreshMountEsp    = nil,
 }
 
 local applyMountSpeedScale, origInOil, origFall, origMaxZoom, setInstantPrompts, setAntiKnockStates
@@ -2099,10 +2149,8 @@ do
 				local allow = not (enabled or (mountState.antiKnock and mountState.wasMounted))
 				hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, allow)
 				hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, allow)
-				hum:SetStateEnabled(Enum.HumanoidStateType.Physics, not enabled)
-				if enabled and not mountState.flyOn then
+				if enabled and not mountState.flyOn and not mountState.wasMounted then
 					hum.PlatformStand = false
-					hum.AutoRotate = true
 				end
 			end)
 		end
@@ -2141,7 +2189,7 @@ do
 				if mMdl and mMdl:IsA("Model") and mMdl:FindFirstChild("Body") then
 					mountState.lastRiddenMount = mMdl
 					mountState.wasMounted = true
-					mountState.reboardUntil = now + 2.0
+					mountState.reboardUntil = now + 2.8
 					mountState.reboardCount = 0
 				end
 			end
@@ -2273,39 +2321,25 @@ do
 	end)
 
 	local origHoldDurs = setmetatable({}, { __mode = "k" })
-	local function applyPromptRoot(root, enabled)
-		if not root then return end
-		for i, d in ipairs(root:GetDescendants()) do
-			if not isAlive() or mountState.instantHold ~= enabled then return end
-			if d:IsA("ProximityPrompt") then
-				if enabled then
-					if origHoldDurs[d] == nil then origHoldDurs[d] = d.HoldDuration end
-					d.HoldDuration = 0
-				elseif origHoldDurs[d] ~= nil then
-					d.HoldDuration = origHoldDurs[d]
-				end
-			end
-			if i % 1200 == 0 then task.wait() end
+	local function setPromptZero(pp, enabled)
+		if not pp or not pp.Parent then return end
+		if enabled then
+			if origHoldDurs[pp] == nil then origHoldDurs[pp] = pp.HoldDuration end
+			if pp.HoldDuration ~= 0 then pp.HoldDuration = 0 end
+		elseif origHoldDurs[pp] ~= nil then
+			pp.HoldDuration = origHoldDurs[pp]
 		end
 	end
 	setInstantPrompts = function(enabled)
 		mountState.instantHold = enabled
 		task.spawn(function()
-			local wsGame = workspace:FindFirstChild("Game")
-			if wsGame then
-				for _, folderName in ipairs({ "NPCs", "Interactables", "QuestInteractables", "Mounts", "WorldEventSites", "BountySpawns", "ItemSpawnNodes" }) do
-					applyPromptRoot(wsGame:FindFirstChild(folderName), enabled)
+			for i, d in ipairs(workspace:GetDescendants()) do
+				if not isAlive() or mountState.instantHold ~= enabled then return end
+				if d:IsA("ProximityPrompt") then
+					pcall(setPromptZero, d, enabled)
 				end
-				local map = wsGame:FindFirstChild("Map") and wsGame.Map:FindFirstChild("SBRMap")
-				if map then
-					for _, child in ipairs(map:GetChildren()) do
-						if child.Name == "SpawnedChest" or child.Name == "WesternChest" or child.Name == "FinishTables" or child.Name == "Shops" then
-							applyPromptRoot(child, enabled)
-						end
-					end
-				end
+				if i % 500 == 0 then task.wait() end
 			end
-			-- Also restore/update any cached prompts
 			for pp, orig in pairs(origHoldDurs) do
 				if pp and pp.Parent then
 					pcall(function() pp.HoldDuration = enabled and 0 or orig end)
@@ -2316,15 +2350,116 @@ do
 	trackConn(workspace.DescendantAdded:Connect(function(d)
 		if not isAlive() or not mountState.instantHold then return end
 		if d:IsA("ProximityPrompt") then
-			if origHoldDurs[d] == nil then origHoldDurs[d] = d.HoldDuration end
-			d.HoldDuration = 0
+			pcall(setPromptZero, d, true)
 		end
 	end))
+	do
+		local PPS = game:GetService("ProximityPromptService")
+		trackConn(PPS.PromptShown:Connect(function(pp)
+			if not isAlive() or not mountState.instantHold or not pp then return end
+			pcall(setPromptZero, pp, true)
+			task.defer(function()
+				if isAlive() and mountState.instantHold and pp and pp.Parent then
+					pcall(setPromptZero, pp, true)
+				end
+			end)
+		end))
+	end
 	registerCleanup(function()
 		for pp, orig in pairs(origHoldDurs) do
 			if pp and pp.Parent then pcall(function() pp.HoldDuration = orig end) end
 		end
 	end)
+	setInstantPrompts(true)
+
+	-- Dust & Wind Effects Remover
+	do
+		local origFx = setmetatable({}, { __mode = "k" })
+		local stormFolder = raceFolder and raceFolder:FindFirstChild("Storm")
+		local function isDustOrWindFx(inst)
+			if not inst then return false end
+			if not (inst:IsA("ParticleEmitter") or inst:IsA("Beam") or inst:IsA("Trail") or inst:IsA("Smoke")) then
+				return false
+			end
+			if inst:IsDescendantOf(workspace.CurrentCamera) or (stormFolder and inst:IsDescendantOf(stormFolder)) then
+				return true
+			end
+			local pName = inst.Parent and string.lower(inst.Parent.Name) or ""
+			local gName = (inst.Parent and inst.Parent.Parent) and string.lower(inst.Parent.Parent.Name) or ""
+			local iName = string.lower(inst.Name)
+			for _, kw in ipairs({ "dust", "wind", "airlines", "mountdust", "rolldust", "bounce", "rain", "weather", "leaves", "rush", "sand", "storm", "skid" }) do
+				if string.find(iName, kw, 1, true) or string.find(pName, kw, 1, true) or string.find(gName, kw, 1, true) then
+					return true
+				end
+			end
+			return false
+		end
+		local function applyFxInst(inst, disable)
+			if not inst or not inst.Parent or not isDustOrWindFx(inst) then return end
+			if disable then
+				if origFx[inst] == nil then origFx[inst] = inst.Enabled end
+				inst.Enabled = false
+				if inst:IsA("ParticleEmitter") then inst:Clear() end
+			elseif origFx[inst] ~= nil then
+				inst.Enabled = origFx[inst]
+			end
+		end
+		mountState.applyNoDustWind = function(enabled)
+			mountState.noDustWind = enabled
+			task.spawn(function()
+				local roots = {
+					workspace.CurrentCamera,
+					stormFolder or (raceFolder and raceFolder:FindFirstChild("Storm")),
+					workspace:FindFirstChild("Game") and workspace.Game:FindFirstChild("Effects"),
+					workspace:FindFirstChild("Game") and workspace.Game:FindFirstChild("Mounts"),
+				}
+				for _, rt in ipairs(roots) do
+					if rt then
+						for i, d in ipairs(rt:GetDescendants()) do
+							if not isAlive() or mountState.noDustWind ~= enabled then return end
+							applyFxInst(d, enabled)
+							if i % 600 == 0 then task.wait() end
+						end
+					end
+				end
+				for fx, orig in pairs(origFx) do
+					if fx and fx.Parent then
+						pcall(function()
+							if enabled then
+								fx.Enabled = false
+							else
+								fx.Enabled = orig
+							end
+						end)
+					end
+				end
+				local sp = playerGui:FindFirstChild("Special")
+				local vig = sp and sp:FindFirstChild("Vig")
+				if vig then
+					for _, vn in ipairs({ "Vignette1", "Vignette2", "Vignette3", "ClimateEdge" }) do
+						local vObj = vig:FindFirstChild(vn)
+						if vObj and vObj:IsA("GuiObject") and enabled then
+							vObj.Visible = false
+						end
+					end
+				end
+			end)
+		end
+		local fxRoot = workspace:FindFirstChild("Game") and workspace.Game:FindFirstChild("Effects")
+		if fxRoot then
+			trackConn(fxRoot.DescendantAdded:Connect(function(d)
+				if isAlive() and mountState.noDustWind then applyFxInst(d, true) end
+			end))
+		end
+		trackConn(workspace.CurrentCamera.DescendantAdded:Connect(function(d)
+			if isAlive() and mountState.noDustWind then applyFxInst(d, true) end
+		end))
+		registerCleanup(function()
+			for fx, orig in pairs(origFx) do
+				if fx and fx.Parent then pcall(function() fx.Enabled = orig end) end
+			end
+		end)
+	end
 end
 
 -- Fly / Noclip / Walkspeed (supports both on-foot and mounted on horse!)
@@ -2344,7 +2479,15 @@ local function stopFly()
 end
 registerCleanup(stopFly)
 
-makeSection(tabMount.body, "Mount & Quick Actions", 3)
+makeSection(tabMount.body, "Mount & Quick Actions", 1)
+makeToggle(tabMount.body, "Mount ESP", false, 2, function(v)
+	mountState.mountEsp = v
+	if not v then
+		clearEspKey("my_mount_esp")
+	elseif mountState.refreshMountEsp then
+		mountState.refreshMountEsp()
+	end
+end)
 makeSlider(tabMount.body, "Mount Speed Scale", 1.0, 2.5, 1.0, "%.2fx", 4, function(v)
 	applyMountSpeedScale(v)
 end)
@@ -2387,27 +2530,30 @@ makeToggle(tabMount.body, "Clear Fog & Vignette", false, 13, function(v)
 		if atmo then atmo.Density = 0 end
 	end
 end)
-makeToggle(tabMount.body, "Instant Interactions", false, 14, function(v)
+makeToggle(tabMount.body, "Remove Dust & Wind Effects", false, 14, function(v)
+	if mountState.applyNoDustWind then mountState.applyNoDustWind(v) end
+end)
+makeToggle(tabMount.body, "Instant Interactions", true, 15, function(v)
 	setInstantPrompts(v)
 end)
-makeToggle(tabMount.body, "Walkspeed Override", false, 15, function(v)
+makeToggle(tabMount.body, "Walkspeed Override", false, 16, function(v)
 	mountState.walkspeedOn = v
 	if not v then
 		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 		if hum then hum.WalkSpeed = 16 end
 	end
 end)
-makeSlider(tabMount.body, "Walkspeed", 16, 120, 32, "%.0f", 16, function(v)
+makeSlider(tabMount.body, "Walkspeed", 16, 120, 32, "%.0f", 17, function(v)
 	mountState.walkspeedVal = v
 end)
-makeToggle(tabMount.body, "Fly (Works on Horse)", false, 17, function(v)
+makeToggle(tabMount.body, "Fly (Works on Horse)", false, 18, function(v)
 	mountState.flyOn = v
 	if not v then stopFly() end
 end)
-makeSlider(tabMount.body, "Fly Speed", 20, 250, 75, "%.0f", 18, function(v)
+makeSlider(tabMount.body, "Fly Speed", 20, 250, 75, "%.0f", 19, function(v)
 	mountState.flySpeed = v
 end)
-makeToggle(tabMount.body, "Noclip", false, 19, function(v)
+makeToggle(tabMount.body, "Noclip", false, 20, function(v)
 	mountState.noclipOn = v
 end)
 
@@ -2447,20 +2593,20 @@ local function rebuildStaticLandmarks()
 	local rR = wsGame:FindFirstChild("RaceRockies")
 	local r3 = wsGame:FindFirstChild("Race3")
 	if r1 then
-		addLandmark("Stage 1 • Start (San Diego Beach)", r1:FindFirstChild("Start"))
-		addLandmark("Stage 1 • Finish (Santa Maria)", r1:FindFirstChild("Finish"))
+		addLandmark("Stage 1 - Start (San Diego Beach)", r1:FindFirstChild("Start"))
+		addLandmark("Stage 1 - Finish (Santa Maria)", r1:FindFirstChild("Finish"))
 	end
 	if r2 then
-		addLandmark("Stage 2 • Start", r2:FindFirstChild("Start"))
-		addLandmark("Stage 2 • Finish (Harbor)", r2:FindFirstChild("Finish"))
+		addLandmark("Stage 2 - Start", r2:FindFirstChild("Start"))
+		addLandmark("Stage 2 - Finish (Harbor)", r2:FindFirstChild("Finish"))
 	end
 	if rR then
-		addLandmark("Stage Rockies • Start", rR:FindFirstChild("Start"))
-		addLandmark("Stage Rockies • Finish (Canon City)", rR:FindFirstChild("Finish"))
+		addLandmark("Stage Rockies - Start", rR:FindFirstChild("Start"))
+		addLandmark("Stage Rockies - Finish (Canon City)", rR:FindFirstChild("Finish"))
 	end
 	if r3 then
-		addLandmark("Stage 3/Final • Start", r3:FindFirstChild("Start"))
-		addLandmark("Stage 3/Final • Finish", r3:FindFirstChild("Finish"))
+		addLandmark("Stage 3/Final - Start", r3:FindFirstChild("Start"))
+		addLandmark("Stage 3/Final - Finish", r3:FindFirstChild("Finish"))
 	end
 
 	local tentPin = LocalPlayer:GetAttribute("SBROwnTentPin")
@@ -2560,7 +2706,7 @@ do
 	fovRing.BackgroundTransparency = 1
 	fovRing.AnchorPoint = Vector2.new(0.5, 0.5)
 	fovRing.Size = UDim2.fromOffset(aimState.fovRadius * 2, aimState.fovRadius * 2)
-	fovRing.Visible = aimState.fovEnabled
+	fovRing.Visible = false
 	fovRing.ZIndex = 5
 	fovRing.Parent = fovGui
 	corner(fovRing, 999)
@@ -2625,13 +2771,13 @@ do
 		btn.Font = Enum.Font.GothamBold
 		btn.TextSize = 10
 		btn.TextColor3 = C_TEXT
-		btn.BackgroundColor3 = C_ROW
+		btn.BackgroundColor3 = Color3.fromRGB(58, 64, 88)
 		btn.BorderSizePixel = 0
 		btn.Size = UDim2.fromOffset(115, 22)
 		btn.Position = UDim2.new(1, -123, 0.5, -11)
 		btn.Parent = row
 		corner(btn, 5)
-		local bStroke = stroke(btn, C_STROKE, 1, 0.35)
+		local bStroke = stroke(btn, Color3.fromRGB(115, 125, 165), 1, 0.2)
 		return btn, bStroke
 	end
 
@@ -2680,6 +2826,7 @@ do
 	btnCamLock.MouseButton1Click:Connect(function()
 		aimState.lockMode = "Camera"
 		syncLockButtons()
+		if cfgStore then cfgStore.scheduleSave() end
 	end)
 	btnMouseLock.MouseButton1Click:Connect(function()
 		if type(mousemoverel) ~= "function" then
@@ -2688,6 +2835,7 @@ do
 		end
 		aimState.lockMode = "Mouse"
 		syncLockButtons()
+		if cfgStore then cfgStore.scheduleSave() end
 	end)
 
 	local holdKeyBtn, bindStroke = buildBindRow(6, "Activation Key", "AimBindKeyBtn", aimState.bindSpec.name, "lock")
@@ -2696,6 +2844,7 @@ do
 		aimState.triggerMode = (aimState.triggerMode == "Hold") and "Toggle" or "Hold"
 		aimState.lockToggled = false
 		trigModeBtn.Text = "Key Mode: " .. aimState.triggerMode
+		if cfgStore then cfgStore.scheduleSave() end
 	end)
 
 	local function specDisplayName(inp)
@@ -2724,11 +2873,11 @@ do
 
 	local function resetBindVisuals()
 		holdKeyBtn.Text = aimState.bindSpec and aimState.bindSpec.name or "Right Click"
-		holdKeyBtn.BackgroundColor3 = C_ROW
-		bindStroke.Color = C_STROKE
+		holdKeyBtn.BackgroundColor3 = Color3.fromRGB(58, 64, 88)
+		bindStroke.Color = Color3.fromRGB(115, 125, 165)
 		toggleKeyBtn.Text = aimState.toggleBindSpec and aimState.toggleBindSpec.name or "None"
-		toggleKeyBtn.BackgroundColor3 = C_ROW
-		toggleKeyStroke.Color = C_STROKE
+		toggleKeyBtn.BackgroundColor3 = Color3.fromRGB(58, 64, 88)
+		toggleKeyStroke.Color = Color3.fromRGB(115, 125, 165)
 	end
 
 	local armBindClickAt = 0
@@ -2797,6 +2946,7 @@ do
 					aimState.lockToggled = false
 				end
 				resetBindVisuals()
+				if cfgStore then cfgStore.scheduleSave() end
 			end)
 			return
 		end
@@ -2842,6 +2992,7 @@ do
 	partBtn = makeButton(tabAimbot.body, "Target Part: " .. aimState.targetPart, 10, C_PANEL, function()
 		aimState.targetPart = (aimState.targetPart == "Head") and "HumanoidRootPart" or "Head"
 		partBtn.Text = "Target Part: " .. aimState.targetPart
+		if cfgStore then cfgStore.scheduleSave() end
 	end)
 
 	local prioIdx = 1
@@ -2850,7 +3001,56 @@ do
 		prioIdx = (prioIdx % #AIM_PRIORITIES) + 1
 		aimState.priority = AIM_PRIORITIES[prioIdx]
 		prioBtn.Text = "Priority: " .. aimState.priority
+		if cfgStore then cfgStore.scheduleSave() end
 	end)
+
+	if cfgStore then
+		local function encSpec(s)
+			if not s then return false end
+			return {
+				ut = s.userInputType and s.userInputType.Name or "None",
+				kc = s.keyCode and s.keyCode.Name or "Unknown",
+				nm = s.name or "Key",
+			}
+		end
+		local function decSpec(t)
+			if type(t) ~= "table" then return nil end
+			local ut = Enum.UserInputType[t.ut] or Enum.UserInputType.Keyboard
+			local kc = Enum.KeyCode[t.kc] or Enum.KeyCode.Unknown
+			return { userInputType = ut, keyCode = kc, name = tostring(t.nm or t.kc or "Key") }
+		end
+		cfgStore.reg("aim:lockMode", function() return aimState.lockMode end, function(v)
+			if v == "Mouse" and type(mousemoverel) == "function" then aimState.lockMode = "Mouse" else aimState.lockMode = "Camera" end
+			syncLockButtons()
+		end)
+		cfgStore.reg("aim:triggerMode", function() return aimState.triggerMode end, function(v)
+			aimState.triggerMode = (v == "Toggle") and "Toggle" or "Hold"
+			aimState.lockToggled = false
+			trigModeBtn.Text = "Key Mode: " .. aimState.triggerMode
+		end)
+		cfgStore.reg("aim:targetPart", function() return aimState.targetPart end, function(v)
+			aimState.targetPart = (v == "HumanoidRootPart") and "HumanoidRootPart" or "Head"
+			partBtn.Text = "Target Part: " .. aimState.targetPart
+		end)
+		cfgStore.reg("aim:priority", function() return aimState.priority end, function(v)
+			for idx, name in ipairs(AIM_PRIORITIES) do
+				if name == v then
+					prioIdx = idx
+					aimState.priority = name
+					prioBtn.Text = "Priority: " .. name
+					break
+				end
+			end
+		end)
+		cfgStore.reg("aim:bindSpec", function() return encSpec(aimState.bindSpec) end, function(t)
+			local s = decSpec(t)
+			if s then aimState.bindSpec = s; resetBindVisuals() end
+		end)
+		cfgStore.reg("aim:toggleBindSpec", function() return encSpec(aimState.toggleBindSpec) end, function(t)
+			if t == false then aimState.toggleBindSpec = nil else aimState.toggleBindSpec = decSpec(t) end
+			resetBindVisuals()
+		end)
+	end
 
 	makeToggle(tabAimbot.body, "Smoothness", false, 12, function(v)
 		aimState.smoothOn = v
@@ -2860,7 +3060,6 @@ do
 	end)
 	makeToggle(tabAimbot.body, "FOV Circle", true, 14, function(v)
 		aimState.fovEnabled = v
-		aimState.fovRing.Visible = v
 	end)
 	makeSlider(tabAimbot.body, "FOV Radius", 40, 500, 180, "%.0f", 15, function(v)
 		aimState.fovRadius = math.round(v)
@@ -3002,6 +3201,7 @@ do
 			corpseState.carrierColorIdx = idx
 			if syncCarrierHlUI then syncCarrierHlUI() end
 			if refreshCorpseImmediate then refreshCorpseImmediate() end
+			if cfgStore then cfgStore.scheduleSave() end
 		end)
 	end
 
@@ -3016,12 +3216,14 @@ do
 		modeBtn.Text = "Style: " .. HL_MODE_LABELS[hlOpts.modeIdx]
 		if refreshCorpseImmediate then refreshCorpseImmediate() end
 		if refreshPlayersImmediate then refreshPlayersImmediate() end
+		if cfgStore then cfgStore.scheduleSave() end
 	end)
 	depthBtn = makePillBtn(grid1, 0.5, 3, 0.5, -3, "Depth: " .. HL_DEPTH_LABELS[hlOpts.depthIdx], function()
 		hlOpts.depthIdx = (hlOpts.depthIdx % #HL_DEPTH_LABELS) + 1
 		depthBtn.Text = "Depth: " .. HL_DEPTH_LABELS[hlOpts.depthIdx]
 		if refreshCorpseImmediate then refreshCorpseImmediate() end
 		if refreshPlayersImmediate then refreshPlayersImmediate() end
+		if cfgStore then cfgStore.scheduleSave() end
 	end)
 
 	local grid2 = makeGridRow(cardHl, 4)
@@ -3030,7 +3232,34 @@ do
 		outBtn.Text = "Outline: " .. HL_OUTLINE_LABELS[hlOpts.outlineIdx]
 		if refreshCorpseImmediate then refreshCorpseImmediate() end
 		if refreshPlayersImmediate then refreshPlayersImmediate() end
+		if cfgStore then cfgStore.scheduleSave() end
 	end)
+	if cfgStore then
+		cfgStore.reg("hl:colorIdx", function() return corpseState.carrierColorIdx end, function(v)
+			if type(v) == "number" and CORPSE_HL_PALETTE[v] then
+				corpseState.carrierColorIdx = v
+				if syncCarrierHlUI then syncCarrierHlUI() end
+			end
+		end)
+		cfgStore.reg("hl:modeIdx", function() return hlOpts.modeIdx end, function(v)
+			if type(v) == "number" and HL_MODE_LABELS[v] then
+				hlOpts.modeIdx = v
+				modeBtn.Text = "Style: " .. HL_MODE_LABELS[v]
+			end
+		end)
+		cfgStore.reg("hl:depthIdx", function() return hlOpts.depthIdx end, function(v)
+			if type(v) == "number" and HL_DEPTH_LABELS[v] then
+				hlOpts.depthIdx = v
+				depthBtn.Text = "Depth: " .. HL_DEPTH_LABELS[v]
+			end
+		end)
+		cfgStore.reg("hl:outlineIdx", function() return hlOpts.outlineIdx end, function(v)
+			if type(v) == "number" and HL_OUTLINE_LABELS[v] then
+				hlOpts.outlineIdx = v
+				outBtn.Text = "Outline: " .. HL_OUTLINE_LABELS[v]
+			end
+		end)
+	end
 	saddlePillBtn = makePillBtn(grid2, 0.5, 3, 0.5, -3, "Saddle: " .. (corpseState.showOnSaddle and "ON" or "OFF"), function()
 		local nextV = not corpseState.showOnSaddle
 		if saddleToggleObj and saddleToggleObj.getState() ~= nextV then
@@ -3086,7 +3315,7 @@ do
 			sw.stroke.Transparency = (sw.idx == corpseState.carrierColorIdx) and 0 or 1
 		end
 		if openMiscHlBtn then
-			openMiscHlBtn.Text = string.format("Highlight Options -> Misc / Settings (%s • %s)", corpseState.carrierHighlight and "ON" or "OFF", info.name)
+			openMiscHlBtn.Text = "Highlight Options"
 		end
 	end
 	syncCarrierHlUI()
@@ -3665,27 +3894,39 @@ local function refreshPlayersTab(myPos)
 			#parts > 0 and (" • [" .. #parts .. " PART" .. (#parts == 1 and "" or "S") .. "]") or "")
 
 		local key = "plr_esp_" .. tostring(plr.UserId)
-		local carrierCoversAll = isCarrier and (corpseState.carrierHighlight and corpseState.carrierEsp)
-		if playerState.playerEsp and not (isCarrier and corpseState.carrierHighlight) and ch and anchor and dist <= hlOpts.playerRange then
+		local isPlrHighlighted = (playerState.highlightedPlayers[plr.UserId] == true)
+		local carrierOwnsBody = isCarrier and corpseState.carrierHighlight
+		local carrierOwnsLabel = isCarrier and corpseState.carrierEsp
+		if ch and anchor and (isPlrHighlighted or (playerState.playerEsp and dist <= hlOpts.playerRange and not (carrierOwnsBody and carrierOwnsLabel))) then
 			seenPlr[key] = true
-			local col = isCarrier and getCarrierColor() or C_ACCENT_SOFT
-			local useHl = (plrHlBudget < 18)
-			if useHl then plrHlBudget += 1 end
-			local espTitle = plr.DisplayName .. downTag
+			local col = isPlrHighlighted and Color3.fromRGB(236, 72, 153) or (isCarrier and getCarrierColor() or C_ACCENT_SOFT)
+			local allowHl = isPlrHighlighted or (not carrierOwnsBody)
+			local useHl = allowHl and (isPlrHighlighted or plrHlBudget < 18)
+			if useHl and not isPlrHighlighted then plrHlBudget += 1 end
+			local espTitle = (isPlrHighlighted and "[HL] " or "") .. plr.DisplayName .. downTag
 			local espSub = (standVal ~= "Standless") and tostring(standVal) or ""
 			upsertEsp(key, anchor, espTitle, espSub, col, useHl, ch, {
-				showLabel = not (isCarrier and corpseState.carrierEsp),
-				useChams = hlOpts.rivalChams,
-				respectHlMode = true,
-				fillTransparency = math.max(getHlFillTrans(), 0.45),
-				chamTransparency = math.max(getChamTrans(), 0.52),
+				showLabel = isPlrHighlighted or not carrierOwnsLabel,
+				useChams = isPlrHighlighted or (allowHl and hlOpts.rivalChams),
+				respectHlMode = not isPlrHighlighted,
+				fillTransparency = isPlrHighlighted and 0.35 or math.max(getHlFillTrans(), 0.45),
+				chamTransparency = isPlrHighlighted and 0.35 or math.max(getChamTrans(), 0.52),
 				hpFrac = hum and (hp / maxHp) or nil,
 				hpText = hum and (tostring(hp) .. " HP") or nil,
 			})
-		elseif carrierCoversAll then
+		elseif carrierOwnsBody and carrierOwnsLabel then
 			clearEspKey(key)
 		end
-		table.insert(listEntries, { rowId = "row_plr_" .. tostring(plr.UserId), place = place, dist = dist, title = title, sub = sub, col = isCarrier and getCarrierColor() or C_TEXT, plr = plr, pos = pos })
+		table.insert(listEntries, {
+			rowId = "row_plr_" .. tostring(plr.UserId),
+			place = place,
+			dist = dist,
+			title = (isPlrHighlighted and "[HL] " or "") .. title,
+			sub = sub,
+			col = isPlrHighlighted and Color3.fromRGB(236, 72, 153) or (isCarrier and getCarrierColor() or C_TEXT),
+			plr = plr,
+			pos = pos,
+		})
 	end
 	for k in pairs(espRegistry) do
 		if string.sub(tostring(k), 1, 8) == "plr_esp_" and not seenPlr[k] then clearEspKey(k) end
@@ -3768,6 +4009,19 @@ local function refreshPlayersTab(myPos)
 		if filt == "" or string.find(string.lower(ent.title .. " " .. ent.sub), filt, 1, true) then
 			local btns = {}
 			if ent.plr then
+				local isHL = (playerState.highlightedPlayers[ent.plr.UserId] == true)
+				table.insert(btns, {
+					label = isHL and "HL On" or "HL",
+					color = isHL and Color3.fromRGB(219, 39, 119) or C_ROW,
+					onClick = function()
+						local uid = ent.plr.UserId
+						playerState.highlightedPlayers[uid] = not playerState.highlightedPlayers[uid] or nil
+						if not playerState.highlightedPlayers[uid] and not playerState.playerEsp then
+							clearEspKey("plr_esp_" .. tostring(uid))
+						end
+						if refreshPlayersImmediate then refreshPlayersImmediate() end
+					end,
+				})
 				local isSpec = (playerState.spectating == ent.plr)
 				table.insert(btns, { label = isSpec and "UnSpec" or "Spec", color = isSpec and C_OK or C_PANEL, onClick = function() setSpectate(ent.plr) end })
 			end
@@ -3780,36 +4034,6 @@ local function refreshPlayersTab(myPos)
 	end
 	playerListCache = playerListCache or {}
 	syncListBox(playerListBox, playerListCache, filtered, "No matching racers.", "Waiting for players to load...", 30)
-end
-
-local function refreshMountStats()
-	local place = LocalPlayer:GetAttribute("RacePlace") or "-"
-	local lives = LocalPlayer:GetAttribute("SBRLives") or "-"
-	local pts = LocalPlayer:GetAttribute("SBRPoints") or 0
-	local bucks = 0
-	local stats = LocalPlayer:FindFirstChild("Data") and LocalPlayer.Data:FindFirstChild("Stats")
-	if stats and stats:FindFirstChild("Coins") then bucks = stats.Coins.Value end
-	statLine1.Text = string.format("Place: #%s  |  Lives: %s  |  Points: %s  |  Coins: %s", tostring(place), tostring(lives), tostring(pts), tostring(bucks))
-
-	local hunger = math.round(LocalPlayer:GetAttribute("SBRHunger") or 0)
-	local thirst = math.round(LocalPlayer:GetAttribute("SBRThirst") or 0)
-	local temp = LocalPlayer.Character and math.round((LocalPlayer.Character:GetAttribute("Temperature") or 0) * 10) / 10 or 0
-	local danger = LocalPlayer.Character and math.round((LocalPlayer.Character:GetAttribute("SBRDanger") or 0) * 100) / 100 or 0
-	statLine2.Text = string.format("Hunger: %d%%  |  Thirst: %d%%  |  Temp: %s  |  Danger: %s", hunger, thirst, tostring(temp), tostring(danger))
-
-	local m = getMyOwnedMount()
-	if m then
-		local mName = m:GetAttribute("MountName") or m.Name
-		local stam = math.round(m:GetAttribute("Stamina") or 0)
-		local mStam = math.round(m:GetAttribute("MaxStamina") or 100)
-		local exh = m:GetAttribute("Exhausted") == true
-		local sp = math.round((m:GetAttribute("SprintSpeed") or 0) * mountState.speedScale)
-		statLine3.Text = string.format("Mount: %s  |  Stamina: %d/%d%s  |  Top Speed: ~%d", tostring(mName), stam, mStam, exh and " (EXHAUSTED)" or "", sp)
-		statLine3.TextColor3 = exh and C_WARN or C_OK
-	else
-		statLine3.Text = "Mount: Not spawned / Press Whistle to summon"
-		statLine3.TextColor3 = C_SUB
-	end
 end
 
 local function refreshDynamicTeleports()
@@ -3907,14 +4131,33 @@ do
 				updateSpecBar()
 			end
 		end
+		if mountState.clearClimate or mountState.noDustWind then
+			local special = playerGui:FindFirstChild("Special")
+			local vig = special and special:FindFirstChild("Vig")
+			if vig then
+				local ce = vig:FindFirstChild("ClimateEdge")
+				if ce and ce.Visible then ce.Visible = false end
+				if mountState.noDustWind then
+					for _, vn in ipairs({ "Vignette1", "Vignette2", "Vignette3" }) do
+						local vObj = vig:FindFirstChild(vn)
+						if vObj and vObj:IsA("GuiObject") and vObj.Visible then vObj.Visible = false end
+					end
+				end
+			end
+		end
 		if mountState.clearClimate then
 			Lighting.FogEnd = 100000
 			local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
 			if atmo and atmo.Density > 0 then atmo.Density = 0 end
-			local special = playerGui:FindFirstChild("Special")
-			local vig = special and special:FindFirstChild("Vig")
-			local ce = vig and vig:FindFirstChild("ClimateEdge")
-			if ce and ce.Visible then ce.Visible = false end
+		end
+		if mountState.noDustWind then
+			local cam = workspace.CurrentCamera
+			local mr = cam and cam:FindFirstChild("MountRush")
+			if mr then
+				for _, d in ipairs(mr:GetDescendants()) do
+					if d:IsA("ParticleEmitter") and d.Enabled then d.Enabled = false; d:Clear() end
+				end
+			end
 		end
 
 		local seat = hum and hum.SeatPart
@@ -3927,7 +4170,7 @@ do
 			mountState.lastRiddenMount = mountMdl
 		end
 
-		-- Track only abnormal unmount transitions (never spam Board/Sit while walking or using consumables)
+		-- Track only abnormal unmount transitions (never spam Sit/Board while walking or using consumables)
 		if isMounted then
 			mountState.wasMounted = true
 			mountState.reboardUntil = 0
@@ -3935,9 +4178,9 @@ do
 		elseif mountState.wasMounted then
 			mountState.wasMounted = false
 			local dismountedManually = (now - mountState.lastDismountAt) <= 1.5
-			local shotRecently = (now - mountState.lastShotAt) <= 1.35
+			local shotRecently = (now - mountState.lastShotAt) <= 1.4
 			if not dismountedManually and hum and hum.Health > 0 and (mountState.antiKnock or (mountState.antiRagdoll and shotRecently)) then
-				mountState.reboardUntil = now + 2.0
+				mountState.reboardUntil = now + 2.8
 				mountState.reboardCount = 0
 			end
 		end
@@ -3964,28 +4207,34 @@ do
 				pcall(function()
 					hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
 					hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
-					hum:SetStateEnabled(Enum.HumanoidStateType.Physics, false)
 				end)
 				local st = hum:GetState()
-				if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.Physics then
+				if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.FallingDown then
 					hum:ChangeState(isMounted and Enum.HumanoidStateType.Seated or Enum.HumanoidStateType.Running)
-				end
-				if mountState.antiRagdoll and not mountState.flyOn then
-					if hum.PlatformStand then hum.PlatformStand = false end
-					if not hum.AutoRotate then hum.AutoRotate = true end
 				end
 			end
 
 			if mountState.antiRagdoll and char then
+				local wasRag = false
 				local torso = char:FindFirstChild("Torso")
 				if torso then
 					for _, c in ipairs(torso:GetChildren()) do
 						if c:IsA("BallSocketConstraint") then
-							if c.Enabled then c.Enabled = false end
+							if c.Enabled then c.Enabled = false; wasRag = true end
 						elseif c:IsA("Motor6D") then
 							if not c.Enabled and (c.Name == "Right Shoulder" or c.Name == "Left Shoulder" or c.Name == "Right Hip" or c.Name == "Left Hip" or c.Name == "Neck") then
 								c.Enabled = true
+								wasRag = true
 							end
+						end
+					end
+				end
+				local ragCols = char:FindFirstChild("RagdollColliders")
+				if ragCols then
+					for _, p in ipairs(ragCols:GetChildren()) do
+						if p:IsA("BasePart") and p.CanCollide then
+							p.CanCollide = false
+							wasRag = true
 						end
 					end
 				end
@@ -3996,9 +4245,25 @@ do
 								local ln = string.lower(bm.Name)
 								if string.find(ln, "knockback", 1, true) or string.find(ln, "pushback", 1, true) or string.find(ln, "slam", 1, true) or string.find(ln, "ragdoll", 1, true) then
 									bm:Destroy()
+									wasRag = true
 								end
 							end
 						end
+					end
+				end
+				if wasRag or ((now - mountState.lastShotAt) <= 1.4 and hum and hum.PlatformStand) then
+					if hum and not mountState.flyOn and hum.PlatformStand then
+						hum.PlatformStand = false
+					end
+					if hum and not isMounted and not hum.AutoRotate then
+						hum.AutoRotate = true
+					end
+					if hrp and not isMounted and not mountState.flyOn then
+						if hrp.CFrame.UpVector.Y < 0.75 then
+							local _, yaw = hrp.CFrame:ToEulerAnglesYXZ()
+							hrp.CFrame = CFrame.new(hrp.Position) * CFrame.Angles(0, yaw, 0)
+						end
+						hrp.AssemblyAngularVelocity = Vector3.zero
 					end
 				end
 				if hrp and (now - mountState.lastShotAt) <= 1.35 then
@@ -4016,18 +4281,37 @@ do
 				end
 			end
 
-			if not seat and now < mountState.reboardUntil and mountState.reboardCount < 8 and mountState.lastRiddenMount and mountState.lastRiddenMount.Parent and hrp and hum and hum.Health > 0 then
+			if not seat and now < mountState.reboardUntil and mountState.reboardCount < 14 and mountState.lastRiddenMount and mountState.lastRiddenMount.Parent and hrp and hum and hum.Health > 0 then
 				local lm = mountState.lastRiddenMount
-				local retryCd = ((now - mountState.lastShotAt) <= 1.4) and 0.06 or 0.22
 				local lBody = lm:FindFirstChild("Body")
 				local lSeat = lm:FindFirstChild("Seat")
-				if not lBody or not lSeat or (lBody.Position - hrp.Position).Magnitude > 48 then
+				if not lBody or not lSeat or (lBody.Position - hrp.Position).Magnitude > 55 then
 					mountState.reboardUntil = 0
-				elseif not lm:GetAttribute("Knocked") and (now - mountState.lastDismountAt) > 1.5 and (now - lastKnockRetry) > retryCd then
-					lastKnockRetry = now
-					mountState.reboardCount += 1
-					pcall(function() mountRemote:FireServer("Board", lm) end)
-					pcall(function() lSeat:Sit(hum) end)
+				elseif (now - mountState.lastDismountAt) > 1.5 then
+					-- Pin player smoothly to horse saddle while recovering from shot/knockoff unseat
+					if (now - mountState.lastShotAt) <= 1.8 then
+						hrp.AssemblyLinearVelocity = lSeat.AssemblyLinearVelocity
+						hrp.AssemblyAngularVelocity = Vector3.zero
+						if (hrp.Position - lSeat.Position).Magnitude > 3.5 then
+							hrp.CFrame = lSeat.CFrame * CFrame.new(0, 1.4, 0)
+						end
+					end
+					local retryCd = ((now - mountState.lastShotAt) <= 1.8) and 0.08 or 0.2
+					if not lm:GetAttribute("Knocked") and (now - lastKnockRetry) > retryCd then
+						lastKnockRetry = now
+						mountState.reboardCount += 1
+						local lBoard = lSeat:FindFirstChild("MountBoard") or lm:FindFirstChild("MountBoard", true)
+						if lBoard and lBoard:IsA("ProximityPrompt") and type(fireproximityprompt) == "function" then
+							pcall(function()
+								lBoard.Enabled = true
+								lBoard.HoldDuration = 0
+								lBoard.MaxActivationDistance = 40
+								lBoard.RequiresLineOfSight = false
+								fireproximityprompt(lBoard)
+							end)
+						end
+						pcall(function() lSeat:Sit(hum) end)
+					end
 				end
 			elseif now >= mountState.reboardUntil then
 				mountState.reboardUntil = 0
@@ -4116,6 +4400,68 @@ do
 			end
 		end
 	end))
+
+	-- Heartbeat backup so server ragdoll replication between render frames never flops joints
+	trackConn(RunService.Heartbeat:Connect(function()
+		if not isAlive() or not mountState.antiRagdoll then return end
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not char or not hum or not hrp then return end
+		local seat = hum.SeatPart
+		local isMounted = (seat ~= nil and seat.Parent and seat.Parent:IsA("Model") and seat.Parent:FindFirstChild("Body") ~= nil)
+		local wasRag = false
+		local torso = char:FindFirstChild("Torso")
+		if torso then
+			for _, c in ipairs(torso:GetChildren()) do
+				if c:IsA("BallSocketConstraint") and c.Enabled then
+					c.Enabled = false; wasRag = true
+				elseif c:IsA("Motor6D") and not c.Enabled and (c.Name == "Right Shoulder" or c.Name == "Left Shoulder" or c.Name == "Right Hip" or c.Name == "Left Hip" or c.Name == "Neck") then
+					c.Enabled = true; wasRag = true
+				end
+			end
+		end
+		local ragCols = char:FindFirstChild("RagdollColliders")
+		if ragCols then
+			for _, p in ipairs(ragCols:GetChildren()) do
+				if p:IsA("BasePart") and p.CanCollide then
+					p.CanCollide = false; wasRag = true
+				end
+			end
+		end
+		for _, container in ipairs({ hrp, torso }) do
+			if container then
+				for _, bm in ipairs(container:GetChildren()) do
+					if bm ~= flyBV and bm ~= flyBG and (bm:IsA("BodyVelocity") or bm:IsA("LinearVelocity") or bm:IsA("BodyAngularVelocity")) then
+						local ln = string.lower(bm.Name)
+						if string.find(ln, "knockback", 1, true) or string.find(ln, "pushback", 1, true) or string.find(ln, "slam", 1, true) or string.find(ln, "ragdoll", 1, true) then
+							bm:Destroy(); wasRag = true
+						end
+					end
+				end
+			end
+		end
+		if wasRag and not mountState.flyOn then
+			if hum.PlatformStand then hum.PlatformStand = false end
+			if not isMounted and not hum.AutoRotate then hum.AutoRotate = true end
+			if not isMounted and hrp.CFrame.UpVector.Y < 0.75 then
+				local _, yaw = hrp.CFrame:ToEulerAnglesYXZ()
+				hrp.CFrame = CFrame.new(hrp.Position) * CFrame.Angles(0, yaw, 0)
+			end
+			hrp.AssemblyAngularVelocity = Vector3.zero
+		end
+		local now = os.clock()
+		if not seat and now < mountState.reboardUntil and mountState.lastRiddenMount and mountState.lastRiddenMount.Parent and (now - mountState.lastShotAt) <= 1.8 and (now - mountState.lastDismountAt) > 1.5 then
+			local lSeat = mountState.lastRiddenMount:FindFirstChild("Seat")
+			if lSeat and (lSeat.Position - hrp.Position).Magnitude <= 55 then
+				hrp.AssemblyLinearVelocity = lSeat.AssemblyLinearVelocity
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				if (hrp.Position - lSeat.Position).Magnitude > 3.5 then
+					hrp.CFrame = lSeat.CFrame * CFrame.new(0, 1.4, 0)
+				end
+			end
+		end
+	end))
 end
 
 -- Aimbot Loop (BindToRenderStep at Camera + 5 so instant Camera Lock overrides CameraModule with zero drag)
@@ -4147,14 +4493,11 @@ do
 		return false
 	end
 
-	local function validatePlayerTarget(plr, cam, char, rcParams, aimOrigin2D, checkFov)
-		if not plr or not plr.Parent or plr == LocalPlayer or plr == playerState.spectating then return nil end
-		local tch = plr.Character
-		local thum = tch and tch:FindFirstChildOfClass("Humanoid")
-		local tpart = tch and (tch:FindFirstChild(aimState.targetPart) or tch:FindFirstChild("HumanoidRootPart") or tch:FindFirstChild("Head"))
-		if not tch or not tpart then return nil end
-		if aimState.ignoreDowned and (not thum or thum.Health <= 0) then return nil end
-		local isCarrier = (#getPlayerCorpseParts(plr) > 0) or (activeSaddleCarriers[plr] ~= nil)
+	local function validateModelTarget(ref, tch, dispName, isCarrier, thum, cam, char, rcParams, aimOrigin2D, checkFov)
+		if not tch or not tch.Parent or tch == char or tch == playerState.spectating then return nil end
+		local tpart = tch:FindFirstChild(aimState.targetPart) or tch:FindFirstChild("HumanoidRootPart") or tch:FindFirstChild("Head")
+		if not tpart then return nil end
+		if aimState.ignoreDowned and thum and thum.Health <= 0 then return nil end
 		if aimState.carriersOnly and not isCarrier then return nil end
 		local d3 = (tpart.Position - cam.CFrame.Position).Magnitude
 		if d3 > aimState.maxDistance then return nil end
@@ -4169,7 +4512,29 @@ do
 				return nil
 			end
 		end
-		return { plr = plr, part = tpart, pt2 = pt2, onScr = onScr and sp.Z > 0, fovDist = fovDist, d3 = d3, isCarrier = isCarrier }
+		return { ref = ref, name = dispName, part = tpart, pt2 = pt2, onScr = onScr and sp.Z > 0, fovDist = fovDist, d3 = d3, isCarrier = isCarrier }
+	end
+
+	local function validateAnyTarget(ref, cam, char, rcParams, aimOrigin2D, checkFov)
+		if not ref or not ref.Parent then return nil end
+		if ref:IsA("Player") then
+			if ref == LocalPlayer or ref == playerState.spectating then return nil end
+			local tch = ref.Character
+			local thum = tch and tch:FindFirstChildOfClass("Humanoid")
+			local isCarrier = (#getPlayerCorpseParts(ref) > 0) or (activeSaddleCarriers[ref] ~= nil)
+			return validateModelTarget(ref, tch, ref.DisplayName, isCarrier, thum, cam, char, rcParams, aimOrigin2D, checkFov)
+		elseif ref:IsA("Model") then
+			local isBot = (ref.Name == "Pilot")
+			local isBoss = (not isBot) and CollectionService:HasTag(ref, "SBRDesertBoss")
+			if (isBot and not playerState.botEsp) or (isBoss and not playerState.desertBossEsp) or (not isBot and not isBoss) then
+				return nil
+			end
+			local thum = ref:FindFirstChildOfClass("Humanoid")
+			local disp = (thum and thum.DisplayName ~= "" and thum.DisplayName) or ref.Name
+			local label = isBot and ("[BOT] " .. disp) or ("BOSS: " .. disp)
+			return validateModelTarget(ref, ref, label, false, thum, cam, char, rcParams, aimOrigin2D, checkFov)
+		end
+		return nil
 	end
 
 	RunService:BindToRenderStep(AIM_STEP_NAME, Enum.RenderPriority.Camera.Value + 5, function()
@@ -4183,7 +4548,7 @@ do
 			and Vector2.new(ml.X, ml.Y)
 			or (cam and Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5) or Vector2.new(ml.X, ml.Y))
 
-		if aimState.fovEnabled and cam then
+		if aimState.fovEnabled and aimState.enabled and cam then
 			aimState.fovRing.Position = UDim2.fromOffset(aimOrigin2D.X, aimOrigin2D.Y)
 			aimState.fovRing.Size = UDim2.fromOffset(aimState.fovRadius * 2, aimState.fovRadius * 2)
 			aimState.fovRing.Visible = true
@@ -4209,30 +4574,50 @@ do
 
 			local chosen = nil
 			if aimState.sticky and aimState.lockedPlayer then
-				chosen = validatePlayerTarget(aimState.lockedPlayer, cam, char, rcParams, aimOrigin2D, false)
+				chosen = validateAnyTarget(aimState.lockedPlayer, cam, char, rcParams, aimOrigin2D, false)
 			end
 
 			if not chosen then
 				local bestScore = math.huge
+				local function consider(res)
+					if not res then return end
+					local score = res.fovDist
+					if aimState.priority == "Distance" then
+						score = res.d3
+					elseif aimState.priority == "Carriers First" then
+						score = (res.isCarrier and 0 or 100000) + res.fovDist
+					end
+					if score < bestScore then
+						bestScore = score
+						chosen = res
+					end
+				end
 				for _, plr in ipairs(Players:GetPlayers()) do
-					local res = validatePlayerTarget(plr, cam, char, rcParams, aimOrigin2D, true)
-					if res then
-						local score = res.fovDist
-						if aimState.priority == "Distance" then
-							score = res.d3
-						elseif aimState.priority == "Carriers First" then
-							score = (res.isCarrier and 0 or 100000) + res.fovDist
+					consider(validateAnyTarget(plr, cam, char, rcParams, aimOrigin2D, true))
+				end
+				if not aimState.carriersOnly then
+					if playerState.desertBossEsp then
+						for _, boss in ipairs(CollectionService:GetTagged("SBRDesertBoss")) do
+							consider(validateAnyTarget(boss, cam, char, rcParams, aimOrigin2D, true))
 						end
-						if score < bestScore then
-							bestScore = score
-							chosen = res
+					end
+					if playerState.botEsp then
+						local wsGame = workspace:FindFirstChild("Game")
+						local mountsFolder = wsGame and wsGame:FindFirstChild("Mounts")
+						if mountsFolder then
+							for _, m in ipairs(mountsFolder:GetChildren()) do
+								local pilot = m:FindFirstChild("Pilot")
+								if pilot and pilot:IsA("Model") then
+									consider(validateAnyTarget(pilot, cam, char, rcParams, aimOrigin2D, true))
+								end
+							end
 						end
 					end
 				end
 			end
 
 			if chosen then
-				aimState.lockedPlayer = chosen.plr
+				aimState.lockedPlayer = chosen.ref
 				local alpha = (not aimState.smoothOn or aimState.lockSpeed >= 0.99) and 1 or math.clamp(aimState.lockSpeed, 0.05, 1)
 				if aimState.lockMode == "Mouse" and type(mousemoverel) == "function" then
 					if chosen.onScr then
@@ -4244,7 +4629,7 @@ do
 					local desired = CFrame.lookAt(cam.CFrame.Position, chosen.part.Position)
 					cam.CFrame = (alpha >= 1) and desired or cam.CFrame:Lerp(desired, alpha)
 				end
-				local statusStr = string.format("Locked (%s): %s", aimState.lockMode, chosen.plr.DisplayName)
+				local statusStr = string.format("Locked (%s): %s", aimState.lockMode, chosen.name)
 				if aimStatusCard.Text ~= statusStr then
 					aimStatusCard.Text = statusStr
 					aimStatusCard.TextColor3 = C_OK
@@ -4282,6 +4667,26 @@ do
 end
 
 -- Periodic Refresh Loop (throttled & tab-scoped to eliminate frame drops)
+mountState.refreshMountEsp = function()
+	if not mountState.mountEsp then
+		clearEspKey("my_mount_esp")
+		return
+	end
+	local m = getMyOwnedMount()
+	if not m and mountState.lastRiddenMount and mountState.lastRiddenMount.Parent then
+		m = mountState.lastRiddenMount
+	end
+	local anchor = m and (m:FindFirstChild("Head") or m:FindFirstChild("Body") or getAnchorPart(m))
+	if m and anchor then
+		local mName = tostring(m:GetAttribute("MountName") or m.Name)
+		local stam = math.round(m:GetAttribute("Stamina") or 0)
+		local mStam = math.round(m:GetAttribute("MaxStamina") or 100)
+		upsertEsp("my_mount_esp", anchor, "My " .. mName, string.format("Stam %d/%d", stam, mStam), Color3.fromRGB(56, 189, 248), true, m)
+	else
+		clearEspKey("my_mount_esp")
+	end
+end
+
 rebuildStaticLandmarks()
 task.spawn(function()
 	while isAlive() do
@@ -4290,9 +4695,8 @@ task.spawn(function()
 		pcall(refreshCorpseTab, myPos)
 		pcall(refreshLootTab, myPos)
 		pcall(refreshPlayersTab, myPos)
-		if activeTab == tabMount then
-			pcall(refreshMountStats)
-		elseif activeTab == tabTP then
+		if mountState.refreshMountEsp then pcall(mountState.refreshMountEsp) end
+		if activeTab == tabTP then
 			pcall(refreshDynamicTeleports)
 		end
 		task.wait(0.75)
@@ -4321,8 +4725,6 @@ refreshCurrentTabImmediate = function()
 		pcall(refreshLootTab, myPos)
 	elseif activeTab == tabPlayers then
 		pcall(refreshPlayersTab, myPos)
-	elseif activeTab == tabMount then
-		pcall(refreshMountStats)
 	elseif activeTab == tabTP then
 		rebuildStaticLandmarks()
 		pcall(refreshDynamicTeleports)
@@ -4481,10 +4883,9 @@ _G.StandOutSBR_Cleanup = function()
 	pcall(function() if screenGui and screenGui.Parent then screenGui:Destroy() end end)
 end
 
+if cfgStore then cfgStore.applyLoaded() end
 selectTab(tabCorpse)
-notifyToast("Stand Out SBR Loaded!", C_ACCENT_SOFT, 3)
-
-		end)()
+end)()
 	end
 end
 
