@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v102 + SBR v23)
+-- Stand Out • Merged Universal Script (Main Game v102 + SBR v24)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -62,7 +62,7 @@ end
 
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v23"
+_G.StandOutSBR_Version  = "v24"
 
 local function isAlive()
 	return _G.StandOutSBR_ActiveID == _INSTANCE_ID
@@ -4123,8 +4123,12 @@ do
 		smartFinish = true,
 		hideWaiting = true,
 		autoVote = true,
-		speed = 210,
-		finishLeadSec = 15,
+		speed = 165,
+		finishLeadSec = 7,
+		chaserSpeed = 90,
+		prevRivalDist = nil,
+		prevRivalTime = nil,
+		courseCompletedStage = nil,
 		statusText = "Idle",
 		detailText = "Enable Autoplay SBR Match to automate stages",
 		lastConsumeAt = 0,
@@ -4190,10 +4194,17 @@ do
 
 	local function isInSbrLobby()
 		if raceFolder:GetAttribute("Phase") ~= nil then return false end
+		if raceFolder:GetAttribute("Stage") ~= nil then return false end
+		if raceFolder:GetAttribute("QueueRace") ~= nil then return false end
+		if LocalPlayer:GetAttribute("SBRLives") ~= nil then return false end
 		if LocalPlayer:GetAttribute("SBRLoading") then return false end
 		local wsGame = workspace:FindFirstChild("Game")
-		local npcs = wsGame and wsGame:FindFirstChild("NPCs")
-		return npcs ~= nil and npcs:FindFirstChild("SBR Attendant") ~= nil
+		if not wsGame or wsGame:FindFirstChild("Race2") ~= nil or wsGame:FindFirstChild("RaceRockies") ~= nil then return false end
+		local npcs = wsGame:FindFirstChild("NPCs")
+		local npc = npcs and npcs:FindFirstChild("SBR Attendant")
+		if not npc then return false end
+		local regPp = npc:FindFirstChild("Registration", true) or npc:FindFirstChildWhichIsA("ProximityPrompt", true)
+		return regPp ~= nil and regPp.Enabled == true
 	end
 
 	local function getQueueMode()
@@ -4310,14 +4321,20 @@ do
 				else
 					stealthNav.begin()
 				end
-				if shouldAbort() then return end
+				if shouldAbort() then
+					if not isInSbrLobby() and not autoState.matchAutoplay then stealthNav.release(false) end
+					return
+				end
 
 				stealthNav.setHold(regSpot, npcLook)
 				local tHold = os.clock()
 				while (os.clock() - tHold) < 0.25 and not shouldAbort() do
 					task.wait(0.05)
 				end
-				if shouldAbort() then return end
+				if shouldAbort() then
+					if not isInSbrLobby() and not autoState.matchAutoplay then stealthNav.release(false) end
+					return
+				end
 
 				mountRemote:FireServer("Register", mode)
 				local tReg = os.clock()
@@ -4332,8 +4349,8 @@ do
 					if isAlive() and autoState.autoQueueLobby and isInSbrLobby() then
 						stealthNav.setHold(hideSpot, npcLook)
 					end
-				elseif not autoState.autoQueueLobby then
-					stealthNav.release(true)
+				elseif not autoState.autoQueueLobby or (not isInSbrLobby() and not autoState.matchAutoplay) then
+					stealthNav.release(isInSbrLobby())
 				end
 			end)
 			autoState.queuing = false
@@ -4599,14 +4616,24 @@ do
 			end
 		end
 		local botsF = raceFolder:FindFirstChild((okRCQ and rcMod and rcMod.BotFolder) or "Bots")
-		if botsF then
-			for _, bot in ipairs(botsF:GetChildren()) do
-				if bot:GetAttribute("RaceTime") == nil then
-					local bp = getTargetPos(bot)
-					if bp then
-						countActive += 1
-						local d = (bp - finishPos).Magnitude
-						if d < minDist then minDist = d end
+		local wsGame = workspace:FindFirstChild("Game")
+		local mountsF = wsGame and wsGame:FindFirstChild("Mounts")
+		if mountsF then
+			for _, m in ipairs(mountsF:GetChildren()) do
+				local pilot = m:FindFirstChild("Pilot")
+				if pilot and pilot:IsA("Model") then
+					local hum = pilot:FindFirstChildOfClass("Humanoid")
+					if not hum or hum.Health > 0 then
+						local bName = (hum and hum.DisplayName ~= "" and hum.DisplayName) or m:GetAttribute("MountName")
+						local bCfg = (botsF and bName) and botsF:FindFirstChild(bName) or nil
+						if not bCfg or bCfg:GetAttribute("RaceTime") == nil then
+							local bp = getTargetPos(pilot) or getTargetPos(m)
+							if bp then
+								countActive += 1
+								local d = (bp - finishPos).Magnitude
+								if d < minDist then minDist = d end
+							end
+						end
 					end
 				end
 			end
@@ -4849,6 +4876,10 @@ do
 			autoState.lastStage = stg
 			autoState.lastChar = ch
 			autoState.stagingWaitSince = nil
+			autoState.courseCompletedStage = nil
+			autoState.prevRivalDist = nil
+			autoState.prevRivalTime = nil
+			autoState.chaserSpeed = 90
 			stealthNav.holdPos = nil
 			table.clear(autoState.partCooldowns)
 		end
@@ -4959,26 +4990,29 @@ do
 				if autoState.hideWaiting then hideHere(rt.Position) end
 				return
 			end
-			local stageSpot = finPos - fwdFlat * 115 - Vector3.new(0, 14, 0)
+			local stageSpot = finPos - fwdFlat * 95 - Vector3.new(0, 12, 0)
 			local distToStage = (Vector3.new(myPos.X, 0, myPos.Z) - Vector3.new(stageSpot.X, 0, stageSpot.Z)).Magnitude
 
-			if distToStage > 180 then
+			if distToStage > 180 or autoState.courseCompletedStage ~= stg then
 				autoState.stagingWaitSince = nil
 				autoState.statusText = string.format("Advancing Stage %d (%d studs)", stg, math.round((myPos - finPos).Magnitude))
 				updateAutoplayUI()
 
-				-- Pick next Course waypoints ahead along track toward Finish
+				-- Visit Course checkpoints sequentially (never skip!) underground under Leap speed limit
 				if not stealthNav.begin() then return end
 				stealthNav.holdPos = nil
 				local startIdx = 1
-				local myProj = (myPos - stageSpot):Dot(fwdFlat)
+				local bestSq = 1e18
 				for i, cp in ipairs(courseParts) do
-					local cpProj = (cp.Position - stageSpot):Dot(fwdFlat)
-					if cpProj > myProj + 60 and (cp.Position - myPos).Magnitude > 220 then
-						startIdx = i
-						break
+					local dSq = (cp.Position - myPos).Magnitude
+					if dSq < bestSq then
+						bestSq = dSq
+						startIdx = math.min(#courseParts, i + 1)
 					end
-					if i == #courseParts then startIdx = #courseParts + 1 end
+				end
+				-- If still near stage start, make sure checkpoint 1 isn't missed
+				if bestSq > 350 and startIdx > 1 and (courseParts[1].Position - myPos).Magnitude < (courseParts[startIdx].Position - myPos).Magnitude then
+					startIdx = 1
 				end
 
 				local lastPt = myPos
@@ -4987,34 +5021,28 @@ do
 						break
 					end
 					local cp = courseParts[i]
-					local cpDist = (cp.Position - lastPt).Magnitude
-					local isLastCp = (i == #courseParts)
-					local yDelta = math.abs(cp.Position.Y - lastPt.Y)
-					-- Cruise every ~750 studs or when terrain elevation changes (Rockies mountains!)
-					if isLastCp or cpDist >= 750 or yDelta >= 22 then
-						local wpTarget = cp.Position - Vector3.new(0, 14, 0)
-						autoState.statusText = string.format("Course %d/%d • %d studs left", i, #courseParts, math.round((cp.Position - finPos).Magnitude))
-						updateAutoplayUI()
-						local okSeg = stealthNav.tweenSegment(wpTarget, cp.Position - lastPt, autoState.speed, function()
-							if shouldCancelAuto() or (raceFolder:GetAttribute("Phase") ~= "Race") or LocalPlayer:GetAttribute("RaceTime") ~= nil then
+					local wpTarget = cp.Position - Vector3.new(0, 10, 0)
+					autoState.statusText = string.format("Course %d/%d • %d studs left", i, #courseParts, math.round((cp.Position - finPos).Magnitude))
+					updateAutoplayUI()
+					local okSeg = stealthNav.tweenSegment(wpTarget, cp.Position - lastPt, autoState.speed, function()
+						if shouldCancelAuto() or (raceFolder:GetAttribute("Phase") ~= "Race") or LocalPlayer:GetAttribute("RaceTime") ~= nil then
+							return true
+						end
+						-- Interrupt course travel if a Corpse Part spawns in Stage 2/3 & 2nd place isn't about to win
+						if autoState.collectParts then
+							local rd = getClosestNonFinishedRivalDist(finPos, fwdFlat)
+							if rd > 650 and getClosestGroundCorpsePart(rt.Position) ~= nil then
 								return true
 							end
-							-- Interrupt course travel if a Corpse Part spawns in Stage 2/3 & 2nd place isn't about to win
-							if autoState.collectParts then
-								local rd = getClosestNonFinishedRivalDist(finPos, fwdFlat)
-								if rd > 650 and getClosestGroundCorpsePart(rt.Position) ~= nil then
-									return true
-								end
-							end
-							return false
-						end)
-						if not okSeg then return end
-						lastPt = cp.Position
-					end
+						end
+						return false
+					end)
+					if not okSeg then return end
+					lastPt = cp.Position
 				end
 
 				if not shouldCancelAuto() and (raceFolder:GetAttribute("Phase") == "Race") and LocalPlayer:GetAttribute("RaceTime") == nil then
-					-- Interrupt check before final approach
+					autoState.courseCompletedStage = stg
 					if autoState.collectParts and getClosestNonFinishedRivalDist(finPos, fwdFlat) > 650 and getClosestGroundCorpsePart(rt.Position) ~= nil then
 						return
 					end
@@ -5026,7 +5054,7 @@ do
 				return
 			end
 
-			-- Case F: At Pre-Finish Underground Staging — Smart Timing to Finish 1st without finishing minutes early
+			-- Case F: At Pre-Finish Underground Staging — Dynamic 5-10s lead ahead of fastest chaser
 			if not autoState.stagingWaitSince then
 				autoState.stagingWaitSince = os.clock()
 			end
@@ -5034,11 +5062,28 @@ do
 				stealthNav.setHold(stageSpot, fwdFlat)
 			end
 
+			local nowClk = os.clock()
+			if rivalDist < 1e8 and autoState.prevRivalDist and autoState.prevRivalTime then
+				local dtR = nowClk - autoState.prevRivalTime
+				if dtR >= 0.35 then
+					local instSpd = (autoState.prevRivalDist - rivalDist) / dtR
+					if instSpd > 20 and instSpd < 160 then
+						autoState.chaserSpeed = math.clamp((autoState.chaserSpeed or 90) * 0.72 + instSpd * 0.28, 60, 140)
+					end
+					autoState.prevRivalDist = rivalDist
+					autoState.prevRivalTime = nowClk
+				end
+			elseif rivalDist < 1e8 then
+				autoState.prevRivalDist = rivalDist
+				autoState.prevRivalTime = nowClk
+			end
+
+			local chaserSpd = autoState.chaserSpeed or 90
+			local estRivalETA = (rivalDist < 1e8) and (rivalDist / chaserSpd) or 999
 			local elapsed = workspace:GetServerTimeNow() - goAt
 			local leastTbl = (okRCQ and type(rcMod) == "table" and rcMod.LeastTime) or {}
 			local minTime = tonumber(leastTbl[stg]) or 30
-			local maxLeadDist = math.clamp(autoState.finishLeadSec * 90, 320, 4200)
-			local waitDur = os.clock() - (autoState.stagingWaitSince or os.clock())
+			local waitDur = nowClk - (autoState.stagingWaitSince or nowClk)
 
 			local readyByMinTime = elapsed >= (minTime + 2)
 			local shouldCross = false
@@ -5046,16 +5091,16 @@ do
 				if not autoState.smartFinish then
 					shouldCross = true
 				elseif rivalDist <= 310 then
-					shouldCross = true -- immediate win protection
-				elseif rivalDist <= maxLeadDist and elapsed >= (minTime + 5) then
-					shouldCross = true -- 2nd place within target lead seconds
-				elseif (activeRivals == 0 and elapsed >= (minTime + 10)) or waitDur >= 75 then
+					shouldCross = true -- immediate win guard
+				elseif estRivalETA <= autoState.finishLeadSec and elapsed >= (minTime + 5) then
+					shouldCross = true -- beat leading chaser dynamically by target lead seconds
+				elseif (activeRivals == 0 and elapsed >= (minTime + 10)) or waitDur >= 90 then
 					shouldCross = true -- nobody racing / prevent stalling forever
 				end
 			end
 
 			if not shouldCross then
-				if autoState.collectParts and rivalDist > 800 then
+				if autoState.collectParts and rivalDist > 850 then
 					local cPart = getClosestGroundCorpsePart(stageSpot)
 					if cPart then
 						collectCorpsePartStep(cPart)
@@ -5065,31 +5110,30 @@ do
 				if not readyByMinTime then
 					autoState.statusText = string.format("Hiding 1st • Safe time %.0fs", math.max(0, (minTime + 2) - elapsed))
 				elseif rivalDist < 1e8 then
-					autoState.statusText = string.format("Hiding 1st • 2nd %.0f studs (~%.1fs)", rivalDist, rivalDist / 90)
+					autoState.statusText = string.format("Hiding 1st • 2nd %.0f studs (ETA %.1fs)", rivalDist, estRivalETA)
 				else
-					autoState.statusText = string.format("Hiding 1st • Waiting %.0fs", math.max(0, 75 - waitDur))
+					autoState.statusText = string.format("Hiding 1st • Waiting %.0fs", math.max(0, 90 - waitDur))
 				end
 				updateAutoplayUI()
 				return
 			end
 
-			-- Cross Finish 1st cleanly then drop back underground!
+			-- Cross Finish 1st cleanly along Finish level then hide underground
 			autoState.statusText = "Crossing Finish 1st!"
 			updateAutoplayUI()
-			local preGate = finPos - fwdFlat * 22 - Vector3.new(0, 4, 0)
-			local postGate = finPos + fwdFlat * 20 + Vector3.new(0, 1.5, 0)
+			local preGate = finPos - fwdFlat * 25 - Vector3.new(0, 5, 0)
+			local postGate = finPos + fwdFlat * 22 - Vector3.new(0, 0.5, 0)
 			stealthNav.tweenSegment(preGate, fwdFlat, autoState.speed, shouldCancelAuto)
 			stealthNav.tweenSegment(postGate, fwdFlat, autoState.speed, shouldCancelAuto)
 			stealthNav.setHold(postGate, fwdFlat)
 			local tFin = os.clock()
-			while (os.clock() - tFin) < 2.0 and not shouldCancelAuto() and LocalPlayer:GetAttribute("RaceTime") == nil and raceFolder:GetAttribute("Phase") == "Race" do
-				-- sweep slightly past Finish X/line in case Finish box is slightly forward
-				local sweep = finPos + fwdFlat * (24 + ((os.clock() - tFin) * 18)) + Vector3.new(0, 1.5, 0)
+			while (os.clock() - tFin) < 2.5 and not shouldCancelAuto() and LocalPlayer:GetAttribute("RaceTime") == nil and raceFolder:GetAttribute("Phase") == "Race" do
+				local sweep = finPos + fwdFlat * (24 + ((os.clock() - tFin) * 20)) - Vector3.new(0, 0.5, 0)
 				stealthNav.setHold(sweep, fwdFlat)
 				task.wait(0.1)
 			end
 			if autoState.hideWaiting and not shouldCancelAuto() then
-				hideHere(finPos + fwdFlat * 28)
+				hideHere(finPos + fwdFlat * 35)
 			end
 		end)
 		autoState.busy = false
@@ -5133,11 +5177,11 @@ do
 		autoState.autoVote = v
 	end)
 
-	makeSlider(tabAuto.body, "Autoplay Speed", 80, 350, 210, 5, 13, function(v)
+	makeSlider(tabAuto.body, "Autoplay Speed", 80, 235, 165, 5, 13, function(v)
 		autoState.speed = v
 	end)
 
-	makeSlider(tabAuto.body, "Max Finish Lead (s)", 4, 45, 15, 1, 14, function(v)
+	makeSlider(tabAuto.body, "Max Finish Lead (s)", 4, 35, 7, 1, 14, function(v)
 		autoState.finishLeadSec = v
 	end)
 	end)()
