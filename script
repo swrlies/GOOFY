@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v102 + SBR v27)
+-- Stand Out • Merged Universal Script (Main Game v102 + SBR v28)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -62,7 +62,7 @@ end
 
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v27"
+_G.StandOutSBR_Version  = "v28"
 
 local function isAlive()
 	return _G.StandOutSBR_ActiveID == _INSTANCE_ID
@@ -4896,13 +4896,8 @@ do
 		if raceFolder:GetAttribute("Phase") == nil then
 			if raceFolder:GetAttribute("QueueRace") == true then
 				tryVoteIfNeeded()
-				autoState.statusText = "Match Waiting • Voting / Hiding"
+				autoState.statusText = "Match Waiting • Auto Voting"
 				updateAutoplayUI()
-				if autoState.hideWaiting then
-					autoState.busy = true
-					pcall(hideHere)
-					autoState.busy = false
-				end
 			else
 				autoState.statusText = "Waiting for Match"
 			end
