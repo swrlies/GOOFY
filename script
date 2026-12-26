@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v102 + SBR v10)
+-- Stand Out • Merged Universal Script (Main Game v102 + SBR v15)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -62,7 +62,7 @@ end
 
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v10"
+_G.StandOutSBR_Version  = "v15"
 
 local function isAlive()
 	return _G.StandOutSBR_ActiveID == _INSTANCE_ID
@@ -108,6 +108,13 @@ do
 	if raw["_v10CarrierFix"] ~= true then
 		raw["tog:Carrier Highlights"] = false
 		raw["_v10CarrierFix"] = true
+	end
+	if raw["tog:Boss ESP"] == nil then
+		if raw["tog:Bosses & NPCs ESP"] ~= nil then
+			raw["tog:Boss ESP"] = raw["tog:Bosses & NPCs ESP"]
+		elseif raw["tog:Desert Bosses ESP"] ~= nil then
+			raw["tog:Boss ESP"] = raw["tog:Desert Bosses ESP"]
+		end
 	end
 	cfgStore = {
 		raw = raw,
@@ -1639,9 +1646,15 @@ local tabPlayers = addTab("Players & Bosses", 3)
 local playerState = {
 	playerEsp          = false,
 	desertBossEsp      = true,
+	npcEsp             = false,
 	botEsp             = false,
 	highlightedPlayers = {},
 	spectating         = nil,
+	chatWinOpen        = false,
+	appendChat         = nil,
+	clearChat          = nil,
+	setChatOpen        = nil,
+	chatToggle         = nil,
 }
 
 -- Floating Spectator HUD Bar (stays visible even if Main window is collapsed)
@@ -1906,21 +1919,33 @@ makeToggle(tabPlayers.body, "Player ESP", false, 2, function(v)
 	if not v then clearAllEspPrefix("plr_esp_") end
 	if refreshPlayersImmediate then refreshPlayersImmediate() end
 end)
-makeToggle(tabPlayers.body, "Desert Bosses ESP", true, 3, function(v)
+makeToggle(tabPlayers.body, "Boss ESP", true, 3, function(v)
 	playerState.desertBossEsp = v
 	if not v then clearAllEspPrefix("boss_esp_") end
 	if refreshPlayersImmediate then refreshPlayersImmediate() end
 end)
-makeToggle(tabPlayers.body, "Race Bots ESP", false, 4, function(v)
+makeToggle(tabPlayers.body, "NPC ESP", false, 4, function(v)
+	playerState.npcEsp = v
+	if not v then clearAllEspPrefix("npc_esp_") end
+	if refreshPlayersImmediate then refreshPlayersImmediate() end
+end)
+makeToggle(tabPlayers.body, "Race Bots ESP", false, 5, function(v)
 	playerState.botEsp = v
 	if not v then clearAllEspPrefix("bot_esp_") end
 	if refreshPlayersImmediate then refreshPlayersImmediate() end
+end)
+playerState.chatToggle = makeToggle(tabPlayers.body, "Player Chat Log", false, 6, function(v)
+	if playerState.setChatOpen then
+		playerState.setChatOpen(v)
+	else
+		playerState.chatWinOpen = v
+	end
 end)
 do
 	local specLeaderBtnBar = Instance.new("Frame")
 	specLeaderBtnBar.Size = UDim2.new(1, 0, 0, 30)
 	specLeaderBtnBar.BackgroundTransparency = 1
-	specLeaderBtnBar.LayoutOrder = 5
+	specLeaderBtnBar.LayoutOrder = 7
 	specLeaderBtnBar.Parent = tabPlayers.body
 	local specLeaderBtn = Instance.new("TextButton")
 	specLeaderBtn.Text = "Spectate Leader (#1)"
@@ -1949,7 +1974,7 @@ do
 	stopSpecTabBtn.MouseButton1Click:Connect(function() setSpectate(nil) end)
 end
 
-makeSection(tabPlayers.body, "Racers (Sorted by Race Place)", 6)
+makeSection(tabPlayers.body, "Racers (Sorted by Race Place)", 8)
 local playerFilterBox = Instance.new("TextBox")
 playerFilterBox.PlaceholderText = "Filter player or Stand name..."
 playerFilterBox.Text = ""
@@ -1962,7 +1987,7 @@ playerFilterBox.BackgroundColor3 = C_PANEL
 playerFilterBox.BorderSizePixel = 0
 playerFilterBox.Size = UDim2.new(1, 0, 0, 26)
 playerFilterBox.TextXAlignment = Enum.TextXAlignment.Left
-playerFilterBox.LayoutOrder = 7
+playerFilterBox.LayoutOrder = 9
 playerFilterBox.Parent = tabPlayers.body
 corner(playerFilterBox, 6)
 stroke(playerFilterBox, C_STROKE, 1, 0.35)
@@ -1974,13 +1999,295 @@ local playerListBox = Instance.new("Frame")
 playerListBox.Size = UDim2.new(1, 0, 0, 32)
 playerListBox.AutomaticSize = Enum.AutomaticSize.Y
 playerListBox.BackgroundTransparency = 1
-playerListBox.LayoutOrder = 8
+playerListBox.LayoutOrder = 10
 playerListBox.Parent = tabPlayers.body
 do
 	local playerListLayout = Instance.new("UIListLayout")
 	playerListLayout.Padding = UDim.new(0, 5)
 	playerListLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	playerListLayout.Parent = playerListBox
+end
+
+-- Standalone Side Player Chat Log Window (minimal, non-glowing, open alongside Main)
+do
+	local TextChatService = game:GetService("TextChatService")
+	local MAX_CHAT_ROWS = 120
+	local chatRows = {}
+	local chatMsgSeq = 0
+
+	local chatWin = Instance.new("Frame")
+	chatWin.Name = "ChatLogWin"
+	chatWin.Size = UDim2.fromOffset(312, 340)
+	chatWin.Position = UDim2.new(1, -330, 0.5, -170)
+	chatWin.BackgroundColor3 = C_BG
+	chatWin.BackgroundTransparency = 0
+	chatWin.BorderSizePixel = 0
+	chatWin.Visible = (playerState.chatWinOpen == true)
+	chatWin.ZIndex = 15
+	chatWin.Parent = screenGui
+	corner(chatWin, 8)
+	stroke(chatWin, C_STROKE, 1, 0.4)
+
+	local chatHdr = Instance.new("Frame")
+	chatHdr.Name = "Header"
+	chatHdr.Size = UDim2.new(1, 0, 0, 30)
+	chatHdr.BackgroundColor3 = C_HEADER
+	chatHdr.BackgroundTransparency = 0
+	chatHdr.BorderSizePixel = 0
+	chatHdr.ZIndex = 16
+	chatHdr.Parent = chatWin
+	corner(chatHdr, 8)
+
+	local chatHdrCap = Instance.new("Frame")
+	chatHdrCap.Size = UDim2.new(1, 0, 0, 8)
+	chatHdrCap.Position = UDim2.new(0, 0, 1, -8)
+	chatHdrCap.BackgroundColor3 = C_HEADER
+	chatHdrCap.BackgroundTransparency = 0
+	chatHdrCap.BorderSizePixel = 0
+	chatHdrCap.ZIndex = 16
+	chatHdrCap.Parent = chatHdr
+
+	local chatHdrLine = Instance.new("Frame")
+	chatHdrLine.Size = UDim2.new(1, 0, 0, 1)
+	chatHdrLine.Position = UDim2.new(0, 0, 1, -1)
+	chatHdrLine.BackgroundColor3 = C_STROKE
+	chatHdrLine.BackgroundTransparency = 0.55
+	chatHdrLine.BorderSizePixel = 0
+	chatHdrLine.ZIndex = 17
+	chatHdrLine.Parent = chatHdr
+
+	local chatTitle = Instance.new("TextLabel")
+	chatTitle.Text = "Chat Log"
+	chatTitle.Font = Enum.Font.GothamBold
+	chatTitle.TextSize = 12
+	chatTitle.TextColor3 = C_TEXT
+	chatTitle.TextStrokeTransparency = 1
+	chatTitle.BackgroundTransparency = 1
+	chatTitle.Position = UDim2.fromOffset(10, 0)
+	chatTitle.Size = UDim2.new(1, -84, 1, 0)
+	chatTitle.TextXAlignment = Enum.TextXAlignment.Left
+	chatTitle.ZIndex = 17
+	chatTitle.Parent = chatHdr
+
+	local chatClearBtn = Instance.new("TextButton")
+	chatClearBtn.Text = "Clear"
+	chatClearBtn.Font = Enum.Font.GothamBold
+	chatClearBtn.TextSize = 10
+	chatClearBtn.TextColor3 = C_SUB
+	chatClearBtn.TextStrokeTransparency = 1
+	chatClearBtn.BackgroundColor3 = C_PANEL
+	chatClearBtn.BackgroundTransparency = 0
+	chatClearBtn.BorderSizePixel = 0
+	chatClearBtn.Size = UDim2.fromOffset(42, 20)
+	chatClearBtn.Position = UDim2.new(1, -70, 0.5, -10)
+	chatClearBtn.ZIndex = 17
+	chatClearBtn.Parent = chatHdr
+	corner(chatClearBtn, 4)
+	stroke(chatClearBtn, C_STROKE, 1, 0.5)
+
+	local chatCloseBtn = Instance.new("TextButton")
+	chatCloseBtn.Text = "X"
+	chatCloseBtn.Font = Enum.Font.GothamBold
+	chatCloseBtn.TextSize = 11
+	chatCloseBtn.TextColor3 = C_SUB
+	chatCloseBtn.TextStrokeTransparency = 1
+	chatCloseBtn.BackgroundColor3 = C_PANEL
+	chatCloseBtn.BackgroundTransparency = 0
+	chatCloseBtn.BorderSizePixel = 0
+	chatCloseBtn.Size = UDim2.fromOffset(20, 20)
+	chatCloseBtn.Position = UDim2.new(1, -25, 0.5, -10)
+	chatCloseBtn.ZIndex = 17
+	chatCloseBtn.Parent = chatHdr
+	corner(chatCloseBtn, 4)
+	stroke(chatCloseBtn, C_STROKE, 1, 0.5)
+
+	local chatScroll = Instance.new("ScrollingFrame")
+	chatScroll.Name = "Scroll"
+	chatScroll.Position = UDim2.fromOffset(8, 36)
+	chatScroll.Size = UDim2.new(1, -16, 1, -44)
+	chatScroll.BackgroundTransparency = 1
+	chatScroll.BorderSizePixel = 0
+	chatScroll.ScrollBarThickness = 3
+	chatScroll.ScrollBarImageColor3 = C_STROKE
+	chatScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+	chatScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	chatScroll.ZIndex = 16
+	chatScroll.Parent = chatWin
+
+	local chatListLayout = Instance.new("UIListLayout")
+	chatListLayout.Padding = UDim.new(0, 4)
+	chatListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	chatListLayout.Parent = chatScroll
+
+	local chatEmptyLbl = Instance.new("TextLabel")
+	chatEmptyLbl.Text = "No player messages yet."
+	chatEmptyLbl.Font = Enum.Font.Gotham
+	chatEmptyLbl.TextSize = 11
+	chatEmptyLbl.TextColor3 = C_SUB
+	chatEmptyLbl.TextStrokeTransparency = 1
+	chatEmptyLbl.BackgroundTransparency = 1
+	chatEmptyLbl.Size = UDim2.new(1, 0, 0, 24)
+	chatEmptyLbl.LayoutOrder = 0
+	chatEmptyLbl.ZIndex = 16
+	chatEmptyLbl.Parent = chatScroll
+
+	local chatResize = Instance.new("Frame")
+	chatResize.Name = "Resize"
+	chatResize.Size = UDim2.fromOffset(12, 12)
+	chatResize.Position = UDim2.new(1, -14, 1, -14)
+	chatResize.BackgroundColor3 = C_PANEL
+	chatResize.BackgroundTransparency = 0.2
+	chatResize.BorderSizePixel = 0
+	chatResize.ZIndex = 18
+	chatResize.Parent = chatWin
+	stroke(chatResize, C_STROKE, 1, 0.45)
+
+	local function escXml(str)
+		return tostring(str or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+	end
+
+	local function appendChat(displayName, userName, bodyText, timeStr)
+		if type(bodyText) ~= "string" or bodyText == "" then return end
+		chatEmptyLbl.Visible = false
+		chatMsgSeq += 1
+
+		local wasNearBottom = (chatScroll.CanvasPosition.Y >= math.max(0, chatScroll.AbsoluteCanvasSize.Y - chatScroll.AbsoluteWindowSize.Y - 36))
+
+		local ts = timeStr or os.date("%H:%M")
+		local dSafe = escXml(displayName ~= "" and displayName or (userName or "Player"))
+		local uSafe = (userName and userName ~= "" and userName ~= displayName) and (" (@" .. escXml(userName) .. ")") or ""
+		local mSafe = escXml(bodyText)
+
+		local row = Instance.new("TextLabel")
+		row.Name = "Msg_" .. tostring(chatMsgSeq)
+		row.LayoutOrder = chatMsgSeq
+		row.Size = UDim2.new(1, -6, 0, 0)
+		row.AutomaticSize = Enum.AutomaticSize.Y
+		row.BackgroundColor3 = C_PANEL
+		row.BackgroundTransparency = 0.45
+		row.BorderSizePixel = 0
+		row.Font = Enum.Font.Gotham
+		row.TextSize = 12
+		row.TextColor3 = C_TEXT
+		row.TextStrokeTransparency = 1
+		row.RichText = true
+		row.TextWrapped = true
+		row.LineHeight = 1.18
+		row.TextXAlignment = Enum.TextXAlignment.Left
+		row.TextYAlignment = Enum.TextYAlignment.Top
+		row.ZIndex = 16
+		row.Text = string.format(
+			'<font color="#8B93AA">[%s]</font> <font color="#C4B5FD"><b>%s</b></font><font color="#8B93AA">%s</font>: %s',
+			escXml(ts), dSafe, uSafe, mSafe
+		)
+		row.Parent = chatScroll
+		corner(row, 4)
+		do
+			local pad = Instance.new("UIPadding")
+			pad.PaddingLeft = UDim.new(0, 7)
+			pad.PaddingRight = UDim.new(0, 7)
+			pad.PaddingTop = UDim.new(0, 4)
+			pad.PaddingBottom = UDim.new(0, 4)
+			pad.Parent = row
+		end
+
+		table.insert(chatRows, row)
+		while #chatRows > MAX_CHAT_ROWS do
+			local old = table.remove(chatRows, 1)
+			if old and old.Parent then old:Destroy() end
+		end
+
+		if wasNearBottom and chatWin.Visible then
+			task.defer(function()
+				if chatScroll and chatScroll.Parent then
+					chatScroll.CanvasPosition = Vector2.new(0, math.max(0, chatScroll.AbsoluteCanvasSize.Y - chatScroll.AbsoluteWindowSize.Y))
+				end
+			end)
+		end
+	end
+
+	local function clearChat()
+		for _, r in ipairs(chatRows) do
+			if r and r.Parent then r:Destroy() end
+		end
+		table.clear(chatRows)
+		chatEmptyLbl.Visible = true
+		chatScroll.CanvasPosition = Vector2.new(0, 0)
+	end
+
+	local function setChatOpen(open)
+		playerState.chatWinOpen = (open == true)
+		chatWin.Visible = playerState.chatWinOpen
+		if playerState.chatWinOpen then
+			task.defer(function()
+				if chatScroll and chatScroll.Parent then
+					chatScroll.CanvasPosition = Vector2.new(0, math.max(0, chatScroll.AbsoluteCanvasSize.Y - chatScroll.AbsoluteWindowSize.Y))
+				end
+			end)
+		end
+	end
+
+	playerState.appendChat = appendChat
+	playerState.clearChat = clearChat
+	playerState.setChatOpen = setChatOpen
+
+	chatClearBtn.MouseButton1Click:Connect(clearChat)
+	chatCloseBtn.MouseButton1Click:Connect(function()
+		setChatOpen(false)
+		if playerState.chatToggle then
+			playerState.chatToggle.setState(false, true)
+		end
+	end)
+
+	do
+		local cDrag, cRes, cStart, cPosStart, cSizeStart = false, false, nil, nil, nil
+		chatHdr.InputBegan:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+				cDrag = true
+				cStart = inp.Position
+				cPosStart = chatWin.Position
+			end
+		end)
+		chatResize.InputBegan:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+				cRes = true
+				cStart = inp.Position
+				cSizeStart = chatWin.AbsoluteSize
+			end
+		end)
+		trackConn(UserInputService.InputEnded:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+				cDrag = false
+				cRes = false
+			end
+		end))
+		trackConn(UserInputService.InputChanged:Connect(function(inp)
+			if (cDrag or cRes) and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+				local d = inp.Position - cStart
+				if cDrag then
+					chatWin.Position = UDim2.new(cPosStart.X.Scale, cPosStart.X.Offset + d.X, cPosStart.Y.Scale, cPosStart.Y.Offset + d.Y)
+				elseif cRes then
+					local nw = math.clamp(math.round(cSizeStart.X + d.X), 240, 540)
+					local nh = math.clamp(math.round(cSizeStart.Y + d.Y), 190, 620)
+					chatWin.Size = UDim2.fromOffset(nw, nh)
+				end
+			end
+		end))
+	end
+
+	pcall(function()
+		trackConn(TextChatService.MessageReceived:Connect(function(msg)
+			if not isAlive() or not msg then return end
+			local src = msg.TextSource
+			if not src then return end
+			local txt = msg.Text
+			if type(txt) ~= "string" or txt == "" then return end
+			local plr = Players:GetPlayerByUserId(src.UserId)
+			local dName = plr and plr.DisplayName or src.Name
+			local uName = plr and plr.Name or src.Name
+			appendChat(dName, uName, txt)
+		end))
+	end)
 end
 
 --=====================================================================
@@ -1995,6 +2302,7 @@ local mountState = {
 	tactileHandling    = true,
 	antiKnock          = false,
 	antiRagdoll        = true,
+	autoReequipReload  = true,
 	noOilSlip          = false,
 	noDustWind         = false,
 	unlockZoom         = false,
@@ -2011,9 +2319,15 @@ local mountState = {
 	reboardUntil       = 0,
 	reboardCount       = 0,
 	lastShotAt         = 0,
+	postShotUntil      = 0,
+	lastDrawRetry      = 0,
+	lastReloadRetry    = 0,
+	weaponRemote       = nil,
 	flyingMountBody    = nil,
 	setAntiRagdoll     = nil,
 	applyNoDustWind    = nil,
+	mountDustTog       = nil,
+	miscDustTog        = nil,
 	refreshMountEsp    = nil,
 }
 
@@ -2171,8 +2485,11 @@ do
 		hooks.active = true
 		hooks.mountRemote = mountRemote
 		hooks.weaponRemote = weaponRemote
+		mountState.weaponRemote = weaponRemote
 		hooks.antiKnock = mountState.antiKnock
 		hooks.antiRagdoll = mountState.antiRagdoll
+		hooks.autoReequipReload = mountState.autoReequipReload
+		hooks.lastShotAt = hooks.lastShotAt or 0
 		hooks.onDismount = function()
 			mountState.lastDismountAt = os.clock()
 			mountState.wasMounted = false
@@ -2182,16 +2499,11 @@ do
 		hooks.onWeaponFire = function()
 			local now = os.clock()
 			mountState.lastShotAt = now
-			if mountState.antiRagdoll then
-				local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-				local seat = hum and hum.SeatPart
-				local mMdl = seat and seat.Parent
-				if mMdl and mMdl:IsA("Model") and mMdl:FindFirstChild("Body") then
-					mountState.lastRiddenMount = mMdl
-					mountState.wasMounted = true
-					mountState.reboardUntil = now + 2.8
-					mountState.reboardCount = 0
-				end
+			mountState.reboardUntil = 0
+			mountState.reboardCount = 0
+			if _G.StandOutSBR_Hooks then _G.StandOutSBR_Hooks.lastShotAt = now end
+			if mountState.autoReequipReload then
+				mountState.postShotUntil = now + 6.5
 			end
 		end
 		hooks.getHrp = function()
@@ -2212,6 +2524,8 @@ do
 							pcall(h.onDismount)
 						elseif self == h.weaponRemote and a1 == "Fire" and h.onWeaponFire then
 							pcall(h.onWeaponFire)
+						elseif self == h.weaponRemote and a1 == "Holster" and h.autoReequipReload and (os.clock() - (h.lastShotAt or 0)) <= 1.2 and not LocalPlayer:GetAttribute("SBRCourseMapOpen") then
+							return
 						end
 					elseif method == "ApplyImpulse" and h.antiRagdoll and h.getHrp and self == h.getHrp() then
 						return
@@ -2228,6 +2542,8 @@ do
 							pcall(h.onDismount)
 						elseif self == h.weaponRemote and a1 == "Fire" and h.onWeaponFire then
 							pcall(h.onWeaponFire)
+						elseif self == h.weaponRemote and a1 == "Holster" and h.autoReequipReload and (os.clock() - (h.lastShotAt or 0)) <= 1.2 and not LocalPlayer:GetAttribute("SBRCourseMapOpen") then
+							return
 						end
 					elseif method == "ApplyImpulse" and h.antiRagdoll and h.getHrp and self == h.getHrp() then
 						return
@@ -2372,52 +2688,196 @@ do
 	end)
 	setInstantPrompts(true)
 
-	-- Dust & Wind Effects Remover
+	-- Sand, Dust, Wind & Sandstorm Visuals Remover
 	do
 		local origFx = setmetatable({}, { __mode = "k" })
-		local stormFolder = raceFolder and raceFolder:FindFirstChild("Storm")
+		local hookedProp = setmetatable({}, { __mode = "k" })
+		local trackedAtmo, origAtmoDensity, origAtmoHaze, guardingAtmo = nil, nil, nil, false
+		local origFogEnd = Lighting.FogEnd
+		local STORM_CONTAINER_NAMES = {
+			Veil = true, Bank = true, LastBank = true, Screen = true,
+			Field = true, Ribbon = true, Leaves = true, MountDust = true,
+			Wind = true, RemovingDust = true, Footstep = true,
+			MountWind = true, MountKick = true, EdgeHaze = true,
+			MountRush = true, SBRThunderstorm = true,
+		}
+		local DUST_KEYWORDS = {
+			"dust", "wind", "airlines", "mountdust", "rolldust", "bounce",
+			"rain", "weather", "leaves", "rush", "sand", "storm", "skid",
+			"grains", "sheet", "veil", "ribbon", "haze", "clod", "specs",
+		}
+
+		local function hasStormContainerAncestor(inst)
+			local p = inst.Parent
+			for _ = 1, 5 do
+				if not p or p == workspace or p == game then break end
+				if STORM_CONTAINER_NAMES[p.Name] then return true end
+				p = p.Parent
+			end
+			return false
+		end
+
 		local function isDustOrWindFx(inst)
 			if not inst then return false end
+			if inst:IsA("ColorCorrectionEffect") then
+				return inst.Name == "Tint" or inst.Name == "SBRThunderstorm"
+			end
 			if not (inst:IsA("ParticleEmitter") or inst:IsA("Beam") or inst:IsA("Trail") or inst:IsA("Smoke")) then
 				return false
 			end
-			if inst:IsDescendantOf(workspace.CurrentCamera) or (stormFolder and inst:IsDescendantOf(stormFolder)) then
+			local cam = workspace.CurrentCamera
+			local df = workspace:FindFirstChild("DistanceFogBackground")
+			if (cam and inst:IsDescendantOf(cam)) or (df and inst:IsDescendantOf(df)) then
 				return true
 			end
+			if hasStormContainerAncestor(inst) then
+				return true
+			end
+			local stage2 = workspace:FindFirstChild("Game") and workspace.Game:FindFirstChild("Map")
+			stage2 = stage2 and stage2:FindFirstChild("SBRMap") and stage2.SBRMap:FindFirstChild("Stage2")
+			local frontierDeco = stage2 and stage2:FindFirstChild("Frontier") and stage2.Frontier:FindFirstChild("Decorations")
+			if frontierDeco and inst:IsDescendantOf(frontierDeco) then
+				return true
+			end
+			local iName = string.lower(inst.Name)
 			local pName = inst.Parent and string.lower(inst.Parent.Name) or ""
 			local gName = (inst.Parent and inst.Parent.Parent) and string.lower(inst.Parent.Parent.Name) or ""
-			local iName = string.lower(inst.Name)
-			for _, kw in ipairs({ "dust", "wind", "airlines", "mountdust", "rolldust", "bounce", "rain", "weather", "leaves", "rush", "sand", "storm", "skid" }) do
+			for _, kw in ipairs(DUST_KEYWORDS) do
 				if string.find(iName, kw, 1, true) or string.find(pName, kw, 1, true) or string.find(gName, kw, 1, true) then
 					return true
 				end
 			end
 			return false
 		end
+
+		local function guardEnabledProp(inst)
+			if hookedProp[inst] then return end
+			hookedProp[inst] = true
+			trackConn(inst:GetPropertyChangedSignal("Enabled"):Connect(function()
+				if isAlive() and mountState.noDustWind and inst.Parent and inst.Enabled then
+					if origFx[inst] == nil then origFx[inst] = true end
+					inst.Enabled = false
+					if inst:IsA("ParticleEmitter") then inst:Clear() end
+				end
+			end))
+		end
+
 		local function applyFxInst(inst, disable)
 			if not inst or not inst.Parent or not isDustOrWindFx(inst) then return end
 			if disable then
 				if origFx[inst] == nil then origFx[inst] = inst.Enabled end
+				guardEnabledProp(inst)
 				inst.Enabled = false
 				if inst:IsA("ParticleEmitter") then inst:Clear() end
 			elseif origFx[inst] ~= nil then
 				inst.Enabled = origFx[inst]
 			end
 		end
+
+		local function syncAtmo(atmo)
+			if not atmo or not atmo:IsA("Atmosphere") then return end
+			if trackedAtmo ~= atmo then
+				trackedAtmo = atmo
+				origAtmoDensity = atmo.Density
+				origAtmoHaze = atmo.Haze
+				trackConn(atmo:GetPropertyChangedSignal("Density"):Connect(function()
+					if guardingAtmo or not isAlive() then return end
+					if mountState.noDustWind or mountState.clearClimate then
+						if atmo.Density ~= 0 then
+							origAtmoDensity = atmo.Density
+							guardingAtmo = true
+							atmo.Density = 0
+							guardingAtmo = false
+						end
+					else
+						origAtmoDensity = atmo.Density
+					end
+				end))
+				trackConn(atmo:GetPropertyChangedSignal("Haze"):Connect(function()
+					if guardingAtmo or not isAlive() then return end
+					if mountState.noDustWind then
+						if atmo.Haze ~= 0 then
+							origAtmoHaze = atmo.Haze
+							guardingAtmo = true
+							atmo.Haze = 0
+							guardingAtmo = false
+						end
+					else
+						origAtmoHaze = atmo.Haze
+					end
+				end))
+			end
+			guardingAtmo = true
+			if mountState.noDustWind then
+				atmo.Density = 0
+				atmo.Haze = 0
+			elseif mountState.clearClimate then
+				atmo.Density = 0
+				if origAtmoHaze ~= nil then atmo.Haze = origAtmoHaze end
+			else
+				if origAtmoDensity ~= nil then atmo.Density = origAtmoDensity end
+				if origAtmoHaze ~= nil then atmo.Haze = origAtmoHaze end
+			end
+			guardingAtmo = false
+		end
+
+		local function hideVigObj(vObj)
+			if not vObj or not vObj:IsA("GuiObject") then return end
+			if not hookedProp[vObj] then
+				hookedProp[vObj] = true
+				trackConn(vObj:GetPropertyChangedSignal("Visible"):Connect(function()
+					if isAlive() and mountState.noDustWind and vObj.Visible then
+						vObj.Visible = false
+					end
+				end))
+			end
+			if mountState.noDustWind and vObj.Visible then
+				vObj.Visible = false
+			end
+		end
+
 		mountState.applyNoDustWind = function(enabled)
-			mountState.noDustWind = enabled
+			local en = (enabled == true)
+			mountState.noDustWind = en
+			if mountState.mountDustTog and mountState.mountDustTog.getState() ~= en then
+				mountState.mountDustTog.setState(en, false)
+			end
+			if mountState.miscDustTog and mountState.miscDustTog.getState() ~= en then
+				mountState.miscDustTog.setState(en, false)
+			end
+
+			if en then
+				origFogEnd = Lighting.FogEnd
+				Lighting.FogEnd = 100000
+			elseif not mountState.clearClimate and origFogEnd then
+				Lighting.FogEnd = origFogEnd
+			end
+
+			local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
+			if atmo then syncAtmo(atmo) end
+			for _, lFx in ipairs(Lighting:GetChildren()) do
+				if lFx:IsA("ColorCorrectionEffect") and (lFx.Name == "SBRThunderstorm" or lFx.Name == "Tint") then
+					applyFxInst(lFx, en)
+				end
+			end
+
 			task.spawn(function()
+				local wsGame = workspace:FindFirstChild("Game")
+				local stage2 = wsGame and wsGame:FindFirstChild("Map") and wsGame.Map:FindFirstChild("SBRMap")
+				stage2 = stage2 and stage2:FindFirstChild("Stage2")
+				local frontierDeco = stage2 and stage2:FindFirstChild("Frontier") and stage2.Frontier:FindFirstChild("Decorations")
 				local roots = {
 					workspace.CurrentCamera,
-					stormFolder or (raceFolder and raceFolder:FindFirstChild("Storm")),
-					workspace:FindFirstChild("Game") and workspace.Game:FindFirstChild("Effects"),
-					workspace:FindFirstChild("Game") and workspace.Game:FindFirstChild("Mounts"),
+					wsGame and wsGame:FindFirstChild("Effects"),
+					wsGame and wsGame:FindFirstChild("Mounts"),
+					workspace:FindFirstChild("DistanceFogBackground"),
+					frontierDeco,
 				}
 				for _, rt in ipairs(roots) do
 					if rt then
 						for i, d in ipairs(rt:GetDescendants()) do
-							if not isAlive() or mountState.noDustWind ~= enabled then return end
-							applyFxInst(d, enabled)
+							if not isAlive() or mountState.noDustWind ~= en then return end
+							applyFxInst(d, en)
 							if i % 600 == 0 then task.wait() end
 						end
 					end
@@ -2425,8 +2885,10 @@ do
 				for fx, orig in pairs(origFx) do
 					if fx and fx.Parent then
 						pcall(function()
-							if enabled then
+							if en then
+								guardEnabledProp(fx)
 								fx.Enabled = false
+								if fx:IsA("ParticleEmitter") then fx:Clear() end
 							else
 								fx.Enabled = orig
 							end
@@ -2437,26 +2899,52 @@ do
 				local vig = sp and sp:FindFirstChild("Vig")
 				if vig then
 					for _, vn in ipairs({ "Vignette1", "Vignette2", "Vignette3", "ClimateEdge" }) do
-						local vObj = vig:FindFirstChild(vn)
-						if vObj and vObj:IsA("GuiObject") and enabled then
-							vObj.Visible = false
-						end
+						hideVigObj(vig:FindFirstChild(vn))
 					end
 				end
 			end)
 		end
-		local fxRoot = workspace:FindFirstChild("Game") and workspace.Game:FindFirstChild("Effects")
-		if fxRoot then
-			trackConn(fxRoot.DescendantAdded:Connect(function(d)
-				if isAlive() and mountState.noDustWind then applyFxInst(d, true) end
+
+		local function watchFxRoot(rt)
+			if not rt then return end
+			trackConn(rt.DescendantAdded:Connect(function(d)
+				if isAlive() and mountState.noDustWind then
+					applyFxInst(d, true)
+				end
 			end))
 		end
-		trackConn(workspace.CurrentCamera.DescendantAdded:Connect(function(d)
-			if isAlive() and mountState.noDustWind then applyFxInst(d, true) end
+
+		local wsGame = workspace:FindFirstChild("Game")
+		watchFxRoot(wsGame and wsGame:FindFirstChild("Effects"))
+		watchFxRoot(wsGame and wsGame:FindFirstChild("Mounts"))
+		watchFxRoot(workspace:FindFirstChild("DistanceFogBackground"))
+		watchFxRoot(workspace.CurrentCamera)
+		trackConn(Lighting.ChildAdded:Connect(function(c)
+			if not isAlive() then return end
+			if c:IsA("Atmosphere") then
+				syncAtmo(c)
+			elseif mountState.noDustWind then
+				applyFxInst(c, true)
+			end
 		end))
+		local spVig = playerGui:FindFirstChild("Special") and playerGui.Special:FindFirstChild("Vig")
+		if spVig then
+			trackConn(spVig.ChildAdded:Connect(function(c)
+				if isAlive() and mountState.noDustWind then hideVigObj(c) end
+			end))
+		end
+
 		registerCleanup(function()
 			for fx, orig in pairs(origFx) do
 				if fx and fx.Parent then pcall(function() fx.Enabled = orig end) end
+			end
+			if trackedAtmo and trackedAtmo.Parent then
+				guardingAtmo = true
+				pcall(function()
+					if origAtmoDensity ~= nil then trackedAtmo.Density = origAtmoDensity end
+					if origAtmoHaze ~= nil then trackedAtmo.Haze = origAtmoHaze end
+				end)
+				guardingAtmo = false
 			end
 		end)
 	end
@@ -2501,28 +2989,33 @@ end)
 makeToggle(tabMount.body, "No Recoil Knockdown / Ragdoll", true, 7, function(v)
 	if mountState.setAntiRagdoll then mountState.setAntiRagdoll(v) end
 end)
-makeToggle(tabMount.body, "No Oil Slip", false, 8, function(v)
+makeToggle(tabMount.body, "Auto Re-Equip & Reload After Shot", true, 8, function(v)
+	mountState.autoReequipReload = v
+	if _G.StandOutSBR_Hooks then _G.StandOutSBR_Hooks.autoReequipReload = v end
+	if not v then mountState.postShotUntil = 0 end
+end)
+makeToggle(tabMount.body, "No Oil Slip", false, 9, function(v)
 	mountState.noOilSlip = v
 	if origInOil then
 		MountMotion.InOil = (v or mountState.antiKnock) and function() return false end or origInOil
 	end
 end)
-makeButton(tabMount.body, "Whistle Mount", 9, C_ACCENT, function()
+makeButton(tabMount.body, "Whistle Mount", 10, C_ACCENT, function()
 	pcall(function() mountRemote:FireServer("Whistle") end)
 end)
-makeButton(tabMount.body, "Dismount Mount", 10, C_PANEL, function()
+makeButton(tabMount.body, "Dismount Mount", 11, C_PANEL, function()
 	mountState.lastDismountAt = os.clock()
 	mountState.wasMounted = false
 	mountState.reboardUntil = 0
 	pcall(function() mountRemote:FireServer("Dismount") end)
 end)
 
-makeSection(tabMount.body, "Visuals & Movement", 11)
-makeToggle(tabMount.body, "Unlock Camera Zoom", false, 12, function(v)
+makeSection(tabMount.body, "Visuals & Movement", 12)
+makeToggle(tabMount.body, "Unlock Camera Zoom", false, 13, function(v)
 	mountState.unlockZoom = v
 	LocalPlayer.CameraMaxZoomDistance = v and 100000 or origMaxZoom
 end)
-makeToggle(tabMount.body, "Clear Fog & Vignette", false, 13, function(v)
+makeToggle(tabMount.body, "Clear Fog & Vignette", false, 14, function(v)
 	mountState.clearClimate = v
 	if v then
 		Lighting.FogEnd = 100000
@@ -2530,30 +3023,30 @@ makeToggle(tabMount.body, "Clear Fog & Vignette", false, 13, function(v)
 		if atmo then atmo.Density = 0 end
 	end
 end)
-makeToggle(tabMount.body, "Remove Dust & Wind Effects", false, 14, function(v)
+mountState.mountDustTog = makeToggle(tabMount.body, "Remove Dust & Wind Effects", false, 15, function(v)
 	if mountState.applyNoDustWind then mountState.applyNoDustWind(v) end
 end)
-makeToggle(tabMount.body, "Instant Interactions", true, 15, function(v)
+makeToggle(tabMount.body, "Instant Interactions", true, 16, function(v)
 	setInstantPrompts(v)
 end)
-makeToggle(tabMount.body, "Walkspeed Override", false, 16, function(v)
+makeToggle(tabMount.body, "Walkspeed Override", false, 17, function(v)
 	mountState.walkspeedOn = v
 	if not v then
 		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 		if hum then hum.WalkSpeed = 16 end
 	end
 end)
-makeSlider(tabMount.body, "Walkspeed", 16, 120, 32, "%.0f", 17, function(v)
+makeSlider(tabMount.body, "Walkspeed", 16, 120, 32, "%.0f", 18, function(v)
 	mountState.walkspeedVal = v
 end)
-makeToggle(tabMount.body, "Fly (Works on Horse)", false, 18, function(v)
+makeToggle(tabMount.body, "Fly (Works on Horse)", false, 19, function(v)
 	mountState.flyOn = v
 	if not v then stopFly() end
 end)
-makeSlider(tabMount.body, "Fly Speed", 20, 250, 75, "%.0f", 19, function(v)
+makeSlider(tabMount.body, "Fly Speed", 20, 250, 75, "%.0f", 20, function(v)
 	mountState.flySpeed = v
 end)
-makeToggle(tabMount.body, "Noclip", false, 20, function(v)
+makeToggle(tabMount.body, "Noclip", false, 21, function(v)
 	mountState.noclipOn = v
 end)
 
@@ -3149,8 +3642,21 @@ do
 		return b
 	end
 
-	-- Card 1: Carrier Highlight Settings
-	local cardHl = makeSettingsCard("CARRIER HIGHLIGHTS", 1)
+	-- Card 1: Environment & Visibility (prominent at top of Misc)
+	local cardEnv = makeSettingsCard("ENVIRONMENT & VISIBILITY", 1)
+	mountState.miscDustTog = makeToggle(cardEnv, "Remove All Sand, Dust & Storm", mountState.noDustWind, 1, function(v)
+		if mountState.mountDustTog then
+			mountState.mountDustTog.setState(v, true)
+		elseif mountState.applyNoDustWind then
+			mountState.applyNoDustWind(v)
+		end
+	end)
+	if cfgStore then
+		cfgStore.controls["tog:Remove All Sand, Dust & Storm"] = nil
+	end
+
+	-- Card 2: Carrier Highlight Settings
+	local cardHl = makeSettingsCard("CARRIER HIGHLIGHTS", 2)
 
 	local hlToggleObj = makeToggle(cardHl, "Carrier Highlights", corpseState.carrierHighlight, 1, function(v)
 		corpseState.carrierHighlight = v
@@ -3280,8 +3786,8 @@ do
 		if refreshPlayersImmediate then refreshPlayersImmediate() end
 	end)
 
-	-- Card 2: Player ESP Settings
-	local cardPlr = makeSettingsCard("PLAYER ESP", 2)
+	-- Card 3: Player ESP Settings
+	local cardPlr = makeSettingsCard("PLAYER ESP", 3)
 	makeToggle(cardPlr, "Player Chams", true, 1, function(v)
 		hlOpts.rivalChams = v
 		if refreshPlayersImmediate then refreshPlayersImmediate() end
@@ -3291,8 +3797,8 @@ do
 		if refreshPlayersImmediate then refreshPlayersImmediate() end
 	end)
 
-	-- Card 3: Quick Actions
-	local cardAct = makeSettingsCard("ESP CONTROLS", 3)
+	-- Card 4: Quick Actions
+	local cardAct = makeSettingsCard("ESP CONTROLS", 4)
 	local actGrid = makeGridRow(cardAct, 1)
 	local refBtn = makePillBtn(actGrid, 0, 0, 0.5, -3, "Refresh ESP", function()
 		if refreshCorpseImmediate then refreshCorpseImmediate() end
@@ -3932,25 +4438,101 @@ local function refreshPlayersTab(myPos)
 		if string.sub(tostring(k), 1, 8) == "plr_esp_" and not seenPlr[k] then clearEspKey(k) end
 	end
 
-	-- Desert Bosses
-	if playerState.desertBossEsp or activeTab == tabPlayers then
-		for _, boss in ipairs(CollectionService:GetTagged("SBRDesertBoss")) do
+do
+	local function classifyNpcModel(m)
+		if not m or not m:IsA("Model") or not m.Parent then return nil end
+		if Players:GetPlayerFromCharacter(m) then return nil end
+		if m:GetAttribute("Stand") or m:GetAttribute("SBRWildlife") or CollectionService:HasTag(m, "SBRWild") then return nil end
+		if CollectionService:HasTag(m, "SBRDesertBoss") then return "boss" end
+		local wsGame = workspace:FindFirstChild("Game")
+		local wsPlrs = wsGame and wsGame:FindFirstChild("Players")
+		if wsPlrs and m.Parent == wsPlrs then
+			if m:GetAttribute("BossNPC") == true
+				or m:GetAttribute("SBRBoss") == true
+				or m:GetAttribute("CommandBoss") == true
+				or m:GetAttribute("BossLevel") ~= nil
+			then
+				return "boss"
+			end
+			if m:GetAttribute("FightableNPC") == true then
+				return "npc"
+			end
+		end
+		return nil
+	end
+
+	local function collectTypedNpcs(wantBoss, wantNpc)
+		local out, seen = {}, {}
+		if wantBoss then
+			for _, boss in ipairs(CollectionService:GetTagged("SBRDesertBoss")) do
+				if not seen[boss] and classifyNpcModel(boss) == "boss" then
+					seen[boss] = true
+					table.insert(out, { model = boss, kind = "boss" })
+				end
+			end
+		end
+		if wantBoss or wantNpc then
+			local wsGame = workspace:FindFirstChild("Game")
+			local wsPlrs = wsGame and wsGame:FindFirstChild("Players")
+			if wsPlrs then
+				for _, m in ipairs(wsPlrs:GetChildren()) do
+					if not seen[m] then
+						local k = classifyNpcModel(m)
+						if (k == "boss" and wantBoss) or (k == "npc" and wantNpc) then
+							seen[m] = true
+							table.insert(out, { model = m, kind = k })
+						end
+					end
+				end
+			end
+		end
+		return out
+	end
+
+	playerState.classifyNpcModel = classifyNpcModel
+	playerState.collectTypedNpcs = collectTypedNpcs
+end
+
+	-- Separate Boss ESP (Desert Bosses, Diego Brando, etc.) & NPC ESP (Fightable NPCs / Summons)
+	local seenNpc = {}
+	if playerState.desertBossEsp or playerState.npcEsp or activeTab == tabPlayers then
+		local wantB = playerState.desertBossEsp or (activeTab == tabPlayers)
+		local wantN = playerState.npcEsp or (activeTab == tabPlayers)
+		local entries = playerState.collectTypedNpcs(wantB, wantN)
+		for _, ent in ipairs(entries) do
+			local boss = ent.model
+			local isTrueBoss = (ent.kind == "boss")
 			local pos = getTargetPos(boss)
 			local anchor = getAnchorPart(boss)
 			local hum = boss:FindFirstChildOfClass("Humanoid")
 			if pos and anchor and hum and hum.Health > 0 then
 				local dist = myPos and math.round((pos - myPos).Magnitude) or 0
-				local key = "boss_esp_" .. getInstKey(boss)
-				seenBoss[key] = true
-				if playerState.desertBossEsp then
-					upsertEsp(key, anchor, "BOSS: " .. boss.Name, string.format("HP %d", math.round(hum.Health)), C_ERR, true, boss)
+				local disp = boss:GetAttribute("Config") or (hum.DisplayName ~= "" and hum.DisplayName) or boss.Name
+				if isTrueBoss then
+					local key = "boss_esp_" .. getInstKey(boss)
+					seenBoss[key] = true
+					if playerState.desertBossEsp then
+						upsertEsp(key, anchor, "BOSS: " .. tostring(disp), string.format("HP %d", math.round(hum.Health)), C_ERR, true, boss)
+					end
+					table.insert(listEntries, { rowId = key, place = 0, dist = dist, title = "BOSS: " .. tostring(disp), sub = string.format("HP %d", math.round(hum.Health)), col = C_ERR, pos = pos })
+				else
+					local key = "npc_esp_" .. getInstKey(boss)
+					seenNpc[key] = true
+					local npcCol = Color3.fromRGB(250, 204, 21)
+					if playerState.npcEsp and dist <= hlOpts.playerRange then
+						upsertEsp(key, anchor, "NPC: " .. tostring(disp), string.format("HP %d", math.round(hum.Health)), npcCol, false, boss)
+					end
+					table.insert(listEntries, { rowId = key, place = 997, dist = dist, title = "NPC: " .. tostring(disp), sub = string.format("HP %d", math.round(hum.Health)), col = npcCol, pos = pos })
 				end
-				table.insert(listEntries, { rowId = key, place = 0, dist = dist, title = "DESERT BOSS: " .. boss.Name, sub = string.format("HP %d", math.round(hum.Health)), col = C_ERR, pos = pos })
 			end
 		end
 	end
 	for k in pairs(espRegistry) do
-		if string.sub(tostring(k), 1, 9) == "boss_esp_" and not seenBoss[k] then clearEspKey(k) end
+		if string.sub(tostring(k), 1, 9) == "boss_esp_" and not seenBoss[k] then
+			clearEspKey(k)
+		elseif string.sub(tostring(k), 1, 8) == "npc_esp_" and not seenNpc[k] then
+			clearEspKey(k)
+		end
 	end
 
 	-- Race Bots (Pilot mounts in workspace.Game.Mounts)
@@ -4132,6 +4714,12 @@ do
 			end
 		end
 		if mountState.clearClimate or mountState.noDustWind then
+			Lighting.FogEnd = 100000
+			local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
+			if atmo then
+				if atmo.Density > 0 then atmo.Density = 0 end
+				if mountState.noDustWind and atmo.Haze > 0 then atmo.Haze = 0 end
+			end
 			local special = playerGui:FindFirstChild("Special")
 			local vig = special and special:FindFirstChild("Vig")
 			if vig then
@@ -4145,13 +4733,10 @@ do
 				end
 			end
 		end
-		if mountState.clearClimate then
-			Lighting.FogEnd = 100000
-			local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
-			if atmo and atmo.Density > 0 then atmo.Density = 0 end
-		end
 		if mountState.noDustWind then
 			local cam = workspace.CurrentCamera
+			local tint = cam and cam:FindFirstChild("Tint")
+			if tint and tint:IsA("ColorCorrectionEffect") and tint.Enabled then tint.Enabled = false end
 			local mr = cam and cam:FindFirstChild("MountRush")
 			if mr then
 				for _, d in ipairs(mr:GetDescendants()) do
@@ -4178,8 +4763,8 @@ do
 		elseif mountState.wasMounted then
 			mountState.wasMounted = false
 			local dismountedManually = (now - mountState.lastDismountAt) <= 1.5
-			local shotRecently = (now - mountState.lastShotAt) <= 1.4
-			if not dismountedManually and hum and hum.Health > 0 and (mountState.antiKnock or (mountState.antiRagdoll and shotRecently)) then
+			local unseatedFromShot = (now - mountState.lastShotAt) <= 1.8
+			if not dismountedManually and not unseatedFromShot and hum and hum.Health > 0 and mountState.antiKnock then
 				mountState.reboardUntil = now + 2.8
 				mountState.reboardCount = 0
 			end
@@ -4281,23 +4866,14 @@ do
 				end
 			end
 
-			if not seat and now < mountState.reboardUntil and mountState.reboardCount < 14 and mountState.lastRiddenMount and mountState.lastRiddenMount.Parent and hrp and hum and hum.Health > 0 then
+			if mountState.antiKnock and not seat and now < mountState.reboardUntil and mountState.reboardCount < 10 and mountState.lastRiddenMount and mountState.lastRiddenMount.Parent and hrp and hum and hum.Health > 0 then
 				local lm = mountState.lastRiddenMount
 				local lBody = lm:FindFirstChild("Body")
 				local lSeat = lm:FindFirstChild("Seat")
 				if not lBody or not lSeat or (lBody.Position - hrp.Position).Magnitude > 55 then
 					mountState.reboardUntil = 0
-				elseif (now - mountState.lastDismountAt) > 1.5 then
-					-- Pin player smoothly to horse saddle while recovering from shot/knockoff unseat
-					if (now - mountState.lastShotAt) <= 1.8 then
-						hrp.AssemblyLinearVelocity = lSeat.AssemblyLinearVelocity
-						hrp.AssemblyAngularVelocity = Vector3.zero
-						if (hrp.Position - lSeat.Position).Magnitude > 3.5 then
-							hrp.CFrame = lSeat.CFrame * CFrame.new(0, 1.4, 0)
-						end
-					end
-					local retryCd = ((now - mountState.lastShotAt) <= 1.8) and 0.08 or 0.2
-					if not lm:GetAttribute("Knocked") and (now - lastKnockRetry) > retryCd then
+				elseif (now - mountState.lastDismountAt) > 1.5 and (now - mountState.lastShotAt) > 1.8 then
+					if not lm:GetAttribute("Knocked") and (now - lastKnockRetry) > 0.2 then
 						lastKnockRetry = now
 						mountState.reboardCount += 1
 						local lBoard = lSeat:FindFirstChild("MountBoard") or lm:FindFirstChild("MountBoard", true)
@@ -4316,6 +4892,35 @@ do
 			elseif now >= mountState.reboardUntil then
 				mountState.reboardUntil = 0
 			end
+		end
+
+		-- Auto Re-Equip & Reload After Shot (counteracts server forced holster on PTRD41 & reloads ASAP)
+		if mountState.autoReequipReload and now < mountState.postShotUntil and mountState.weaponRemote and char and hum and hum.Health > 0 then
+			local elapsedSinceShot = now - mountState.lastShotAt
+			if elapsedSinceShot >= 0.05
+				and not char:GetAttribute("TimeStopped")
+				and not char:GetAttribute("SBRSleeping")
+				and not LocalPlayer:GetAttribute("SBRCourseMapOpen")
+			then
+				local drawn = char:GetAttribute("WeaponDrawn")
+				local rounds = tonumber(char:GetAttribute("WeaponRounds")) or 0
+				local reloading = (char:GetAttribute("WeaponReloading") == true)
+				if not drawn then
+					if (now - mountState.lastDrawRetry) > 0.16 then
+						mountState.lastDrawRetry = now
+						pcall(function() mountState.weaponRemote:FireServer("Draw") end)
+					end
+				elseif rounds <= 0 and not reloading then
+					if (now - mountState.lastReloadRetry) > 0.18 then
+						mountState.lastReloadRetry = now
+						pcall(function() mountState.weaponRemote:FireServer("Reload") end)
+					end
+				elseif elapsedSinceShot >= 0.6 and rounds > 0 and not reloading then
+					mountState.postShotUntil = 0
+				end
+			end
+		elseif mountState.postShotUntil ~= 0 and now >= mountState.postShotUntil then
+			mountState.postShotUntil = 0
 		end
 
 		-- Fly (works on foot OR mounted on horse!)
@@ -4450,17 +5055,6 @@ do
 			end
 			hrp.AssemblyAngularVelocity = Vector3.zero
 		end
-		local now = os.clock()
-		if not seat and now < mountState.reboardUntil and mountState.lastRiddenMount and mountState.lastRiddenMount.Parent and (now - mountState.lastShotAt) <= 1.8 and (now - mountState.lastDismountAt) > 1.5 then
-			local lSeat = mountState.lastRiddenMount:FindFirstChild("Seat")
-			if lSeat and (lSeat.Position - hrp.Position).Magnitude <= 55 then
-				hrp.AssemblyLinearVelocity = lSeat.AssemblyLinearVelocity
-				hrp.AssemblyAngularVelocity = Vector3.zero
-				if (hrp.Position - lSeat.Position).Magnitude > 3.5 then
-					hrp.CFrame = lSeat.CFrame * CFrame.new(0, 1.4, 0)
-				end
-			end
-		end
 	end))
 end
 
@@ -4525,13 +5119,16 @@ do
 			return validateModelTarget(ref, tch, ref.DisplayName, isCarrier, thum, cam, char, rcParams, aimOrigin2D, checkFov)
 		elseif ref:IsA("Model") then
 			local isBot = (ref.Name == "Pilot")
-			local isBoss = (not isBot) and CollectionService:HasTag(ref, "SBRDesertBoss")
-			if (isBot and not playerState.botEsp) or (isBoss and not playerState.desertBossEsp) or (not isBot and not isBoss) then
+			local npcKind = (not isBot) and playerState.classifyNpcModel and playerState.classifyNpcModel(ref) or nil
+			local allowed = (isBot and playerState.botEsp)
+				or (npcKind == "boss" and playerState.desertBossEsp)
+				or (npcKind == "npc" and playerState.npcEsp)
+			if not allowed then
 				return nil
 			end
 			local thum = ref:FindFirstChildOfClass("Humanoid")
-			local disp = (thum and thum.DisplayName ~= "" and thum.DisplayName) or ref.Name
-			local label = isBot and ("[BOT] " .. disp) or ("BOSS: " .. disp)
+			local disp = ref:GetAttribute("Config") or (thum and thum.DisplayName ~= "" and thum.DisplayName) or ref.Name
+			local label = isBot and ("[BOT] " .. disp) or ((npcKind == "boss" and "BOSS: " or "NPC: ") .. tostring(disp))
 			return validateModelTarget(ref, ref, label, false, thum, cam, char, rcParams, aimOrigin2D, checkFov)
 		end
 		return nil
@@ -4596,9 +5193,9 @@ do
 					consider(validateAnyTarget(plr, cam, char, rcParams, aimOrigin2D, true))
 				end
 				if not aimState.carriersOnly then
-					if playerState.desertBossEsp then
-						for _, boss in ipairs(CollectionService:GetTagged("SBRDesertBoss")) do
-							consider(validateAnyTarget(boss, cam, char, rcParams, aimOrigin2D, true))
+					if (playerState.desertBossEsp or playerState.npcEsp) and playerState.collectTypedNpcs then
+						for _, ent in ipairs(playerState.collectTypedNpcs(playerState.desertBossEsp, playerState.npcEsp)) do
+							consider(validateAnyTarget(ent.model, cam, char, rcParams, aimOrigin2D, true))
 						end
 					end
 					if playerState.botEsp then
