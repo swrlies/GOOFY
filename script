@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v102 + SBR v28)
+-- Stand Out • Merged Universal Script (Main Game v102 + SBR v29)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -62,7 +62,7 @@ end
 
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v28"
+_G.StandOutSBR_Version  = "v29"
 
 local function isAlive()
 	return _G.StandOutSBR_ActiveID == _INSTANCE_ID
@@ -166,6 +166,17 @@ do
 			if c and c.set then
 				pcall(c.set, val)
 			end
+		end
+		if not cfgStore.raw._v29AutoSpeedFix then
+			cfgStore.raw._v29AutoSpeedFix = true
+			if type(cfgStore.raw["sld:Autoplay Speed"]) == "number" and cfgStore.raw["sld:Autoplay Speed"] > 185 and cfgStore.controls["sld:Autoplay Speed"] then
+				pcall(cfgStore.controls["sld:Autoplay Speed"].set, 165)
+			end
+			if type(cfgStore.raw["sld:Max Finish Lead (s)"]) == "number" and cfgStore.raw["sld:Max Finish Lead (s)"] > 12 and cfgStore.controls["sld:Max Finish Lead (s)"] then
+				pcall(cfgStore.controls["sld:Max Finish Lead (s)"].set, 7)
+			end
+			cfgStore.loading = false
+			pcall(cfgStore.saveNow)
 		end
 		cfgStore.loading = false
 	end
@@ -405,8 +416,15 @@ do
 		local hm = ch and ch:FindFirstChildOfClass("Humanoid")
 		if not ch or not rt or not hm or hm.Health <= 0 then return false end
 		if hm.SeatPart then
+			stealthNav.busyDismounting = true
+			pcall(function() mountRemote:FireServer("Dismount") end)
 			hm.Sit = false
-			task.wait(0.08)
+			local tUn = os.clock()
+			while hm.SeatPart ~= nil and (os.clock() - tUn) < 0.35 do
+				hm.Sit = false
+				task.wait(0.03)
+			end
+			stealthNav.busyDismounting = false
 		end
 		if not stealthNav.savedCF then
 			stealthNav.savedCF = rt.CFrame
@@ -4937,6 +4955,16 @@ do
 			local fwdVec = (finPos and lastCp) and Vector3.new(finPos.X - lastCp.Position.X, 0, finPos.Z - lastCp.Position.Z) or Vector3.new(1, 0, 0)
 			local fwdFlat = (fwdVec.Magnitude > 0.01) and fwdVec.Unit or Vector3.new(1, 0, 0)
 
+			-- Case A0: Starting Gate LineUp / Count — stay cleanly mounted on horse, NEVER unseat/hide underground!
+			if ph == "LineUp" or ph == "Count" or ph == "Waiting" then
+				if stealthNav.active then
+					stealthNav.release(false)
+				end
+				autoState.statusText = "Starting (" .. tostring(ph) .. ") • Gate Wait"
+				updateAutoplayUI()
+				return
+			end
+
 			-- Case A: Stage done or already crossed finish
 			if ph ~= "Race" or LocalPlayer:GetAttribute("RaceTime") ~= nil then
 				if LocalPlayer:GetAttribute("RaceTime") ~= nil and ph == "Race" then
@@ -4963,7 +4991,7 @@ do
 					end
 				end
 
-				-- Wait underground out of sight before GoAt or during Done
+				-- Wait underground out of sight after finishing / during Done
 				if autoState.hideWaiting and not shouldCancelAuto() then
 					local groundRefY = finPos and (LocalPlayer:GetAttribute("RaceTime") and finPos.Y) or rt.Position.Y
 					hideHere(Vector3.new(rt.Position.X, groundRefY, rt.Position.Z))
@@ -4971,15 +4999,15 @@ do
 				return
 			end
 
-			-- Case B: Waiting before GoAt start gate drops
+			-- Case B: Gate just dropping — stay mounted cleanly until 0.4s after GoAt
 			local goAt = raceFolder:GetAttribute("GoAt") or 0
 			local nowSrv = workspace:GetServerTimeNow()
-			if nowSrv < goAt then
-				autoState.statusText = string.format("Hiding • Start in %.1fs", math.max(0, goAt - nowSrv))
-				updateAutoplayUI()
-				if autoState.hideWaiting then
-					hideHere()
+			if nowSrv < (goAt + 0.4) then
+				if stealthNav.active then
+					stealthNav.release(false)
 				end
+				autoState.statusText = string.format("Gate • Start in %.1fs", math.max(0, goAt - nowSrv))
+				updateAutoplayUI()
 				return
 			end
 
@@ -6197,7 +6225,7 @@ do
 			mountState.wasMounted = false
 			local dismountedManually = (now - mountState.lastDismountAt) <= 1.5
 			local unseatedFromShot = (now - mountState.lastShotAt) <= 1.8
-			if not dismountedManually and not unseatedFromShot and hum and hum.Health > 0 and mountState.antiKnock then
+			if not dismountedManually and not unseatedFromShot and not stealthNav.active and not stealthNav.busyDismounting and hum and hum.Health > 0 and mountState.antiKnock then
 				mountState.reboardUntil = now + 2.8
 				mountState.reboardCount = 0
 			end
@@ -6296,7 +6324,7 @@ do
 					if hrp.AssemblyAngularVelocity.Magnitude > 8 then
 						hrp.AssemblyAngularVelocity = Vector3.zero
 					end
-					if not isMounted and not mountState.flyOn and hum then
+					if not isMounted and not mountState.flyOn and not stealthNav.active and hum then
 						local vel = hrp.AssemblyLinearVelocity
 						local horiz = math.sqrt(vel.X * vel.X + vel.Z * vel.Z)
 						local maxHoriz = math.max(hum.WalkSpeed + 18, 42)
@@ -6307,7 +6335,7 @@ do
 				end
 			end
 
-			if mountState.antiKnock and not seat and now < mountState.reboardUntil and mountState.reboardCount < 10 and mountState.lastRiddenMount and mountState.lastRiddenMount.Parent and hrp and hum and hum.Health > 0 then
+			if mountState.antiKnock and not stealthNav.active and not stealthNav.busyDismounting and not seat and now < mountState.reboardUntil and mountState.reboardCount < 10 and mountState.lastRiddenMount and mountState.lastRiddenMount.Parent and hrp and hum and hum.Health > 0 then
 				local lm = mountState.lastRiddenMount
 				local lBody = lm:FindFirstChild("Body")
 				local lSeat = lm:FindFirstChild("Seat")
