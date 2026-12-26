@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v102 + SBR v30)
+-- Stand Out • Merged Universal Script (Main Game v102 + SBR v31)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -61,7 +61,7 @@ end
 
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v30"
+_G.StandOutSBR_Version  = "v31"
 
 local function isAlive()
 	return _G.StandOutSBR_ActiveID == _INSTANCE_ID
@@ -366,6 +366,7 @@ local stealthNav = {
 	opId = 0,
 	savedCF = nil,
 	bv = nil,
+	bg = nil,
 	noclipParts = {},
 	mountModel = nil,
 	mountBody = nil,
@@ -412,6 +413,29 @@ do
 		if ma and ma.Enabled then ma.Enabled = false end
 	end
 
+	local function ensureMovers(targetPart)
+		if not stealthNav.bv or stealthNav.bv.Parent ~= targetPart then
+			if stealthNav.bv then pcall(function() stealthNav.bv:Destroy() end) end
+			local bv = Instance.new("BodyVelocity")
+			bv.Name = "StandOut_StealthBV"
+			bv.MaxForce = Vector3.new(1e8, 1e8, 1e8)
+			bv.P = 12500
+			bv.Velocity = Vector3.zero
+			bv.Parent = targetPart
+			stealthNav.bv = bv
+		end
+		if not stealthNav.bg or stealthNav.bg.Parent ~= targetPart then
+			if stealthNav.bg then pcall(function() stealthNav.bg:Destroy() end) end
+			local bg = Instance.new("BodyGyro")
+			bg.Name = "StandOut_StealthBG"
+			bg.MaxTorque = Vector3.new(1e8, 1e8, 1e8)
+			bg.P = 90000
+			bg.CFrame = targetPart.CFrame
+			bg.Parent = targetPart
+			stealthNav.bg = bg
+		end
+	end
+
 	local function ensureStepConn()
 		if stealthNav.conn then return end
 		stealthNav.conn = RunService.Heartbeat:Connect(function()
@@ -424,15 +448,7 @@ do
 			stealthNav.mountModel = mMdl
 			stealthNav.mountBody = mBody
 			local targetPart = mBody or rt
-			if not stealthNav.bv or stealthNav.bv.Parent ~= targetPart then
-				if stealthNav.bv then pcall(function() stealthNav.bv:Destroy() end) end
-				local bv = Instance.new("BodyVelocity")
-				bv.Name = "StandOut_StealthBV"
-				bv.MaxForce = Vector3.new(1e8, 1e8, 1e8)
-				bv.Velocity = Vector3.zero
-				bv.Parent = targetPart
-				stealthNav.bv = bv
-			end
+			ensureMovers(targetPart)
 			applyNoclipTree(ch)
 			if mMdl then
 				applyNoclipTree(mMdl)
@@ -440,14 +456,15 @@ do
 			end
 			if stealthNav.holdPos then
 				local lk = flatDir(stealthNav.holdLook or targetPart.CFrame.LookVector)
-				targetPart.CFrame = CFrame.lookAt(stealthNav.holdPos, stealthNav.holdPos + lk)
-				stealthNav.bv.Velocity = Vector3.zero
-				targetPart.AssemblyLinearVelocity = Vector3.zero
-				targetPart.AssemblyAngularVelocity = Vector3.zero
-				if targetPart ~= rt then
-					rt.AssemblyLinearVelocity = Vector3.zero
-					rt.AssemblyAngularVelocity = Vector3.zero
+				local delta = stealthNav.holdPos - targetPart.Position
+				local d = delta.Magnitude
+				stealthNav.bg.CFrame = CFrame.lookAlong(targetPart.Position, lk)
+				if d > 1.5 then
+					stealthNav.bv.Velocity = delta.Unit * math.min(120, d * 8)
+				else
+					stealthNav.bv.Velocity = Vector3.zero
 				end
+				targetPart.AssemblyAngularVelocity = Vector3.zero
 			end
 			if hm.PlatformStand then hm.PlatformStand = false end
 		end)
@@ -495,13 +512,11 @@ do
 		stealthNav.holdPos = nil
 		local myOp = expectedOp or stealthNav.opId
 		local _, mBody0 = getMountedInfo(hm)
-		local startPos = (mBody0 or rt).Position
-		local dist = (targetPos - startPos).Magnitude
+		local startDist = (targetPos - (mBody0 or rt).Position).Magnitude
 		local spd = speed or 185
-		local dur = math.max(0.04, dist / spd)
+		local maxDur = math.max(1.2, (startDist / math.max(spd, 40)) * 2.5 + 1.0)
 		local t0 = os.clock()
-		local lk = flatDir(lookVec or (targetPos - startPos))
-		local moveVel = (dist > 0.15) and ((targetPos - startPos).Unit * math.min(spd, dist / dur)) or Vector3.zero
+		local lk = flatDir(lookVec or (targetPos - (mBody0 or rt).Position))
 		while isAlive() and stealthNav.active and stealthNav.opId == myOp do
 			if cancelFn and cancelFn() then return false end
 			local curCh = LocalPlayer.Character
@@ -510,24 +525,21 @@ do
 			if not curCh or not curRt or not curHm or curHm.Health <= 0 then return false end
 			local mMdl, mBody = getMountedInfo(curHm)
 			local activePart = mBody or curRt
+			ensureMovers(activePart)
 			if mBody then
 				disableMountDrives(mBody)
 				if mMdl then applyNoclipTree(mMdl) end
 			end
-			local a = math.clamp((os.clock() - t0) / dur, 0, 1)
-			local p = startPos:Lerp(targetPos, a)
-			local segVel = (a >= 1) and Vector3.zero or moveVel
-			if stealthNav.bv and stealthNav.bv.Parent == activePart then
-				stealthNav.bv.Velocity = segVel
+			local delta = targetPos - activePart.Position
+			local dist = delta.Magnitude
+			if dist <= 6 or (os.clock() - t0) >= maxDur then
+				stealthNav.bv.Velocity = Vector3.zero
+				return true
 			end
-			activePart.CFrame = CFrame.lookAt(p, p + lk)
-			activePart.AssemblyLinearVelocity = segVel
+			local moveSpd = (dist < 18) and math.max(35, dist * 5) or spd
+			stealthNav.bv.Velocity = delta.Unit * moveSpd
+			stealthNav.bg.CFrame = CFrame.lookAlong(activePart.Position, lk)
 			activePart.AssemblyAngularVelocity = Vector3.zero
-			if activePart ~= curRt then
-				curRt.AssemblyLinearVelocity = segVel
-				curRt.AssemblyAngularVelocity = Vector3.zero
-			end
-			if a >= 1 then return true end
 			RunService.Heartbeat:Wait()
 		end
 		return false
@@ -572,9 +584,6 @@ do
 			pcall(function()
 				stealthNav.tweenSegment(Vector3.new(dest.X, cruiseY, dest.Z), stealthNav.savedCF.LookVector, 190, nil, myOp)
 				stealthNav.tweenSegment(dest, stealthNav.savedCF.LookVector, 180, nil, myOp)
-				if stealthNav.opId == myOp and activePart.Parent then
-					activePart.CFrame = stealthNav.savedCF
-				end
 			end)
 		end
 		if stealthNav.opId ~= myOp then return end
@@ -584,6 +593,10 @@ do
 		if stealthNav.bv then
 			pcall(function() stealthNav.bv:Destroy() end)
 			stealthNav.bv = nil
+		end
+		if stealthNav.bg then
+			pcall(function() stealthNav.bg:Destroy() end)
+			stealthNav.bg = nil
 		end
 		if activePart and activePart.Parent then
 			activePart.AssemblyLinearVelocity = Vector3.zero
@@ -614,6 +627,10 @@ do
 		if stealthNav.bv then
 			pcall(function() stealthNav.bv:Destroy() end)
 			stealthNav.bv = nil
+		end
+		if stealthNav.bg then
+			pcall(function() stealthNav.bg:Destroy() end)
+			stealthNav.bg = nil
 		end
 		for p, origCol in pairs(stealthNav.noclipParts) do
 			if p and p.Parent then p.CanCollide = origCol end
