@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v102 + SBR v15)
+-- Stand Out • Merged Universal Script (Main Game v102 + SBR v20)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -62,7 +62,7 @@ end
 
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v15"
+_G.StandOutSBR_Version  = "v20"
 
 local function isAlive()
 	return _G.StandOutSBR_ActiveID == _INSTANCE_ID
@@ -2303,6 +2303,7 @@ local mountState = {
 	antiKnock          = false,
 	antiRagdoll        = true,
 	autoReequipReload  = true,
+	noHolsterOnShot    = true,
 	noOilSlip          = false,
 	noDustWind         = false,
 	unlockZoom         = false,
@@ -2322,6 +2323,9 @@ local mountState = {
 	postShotUntil      = 0,
 	lastDrawRetry      = 0,
 	lastReloadRetry    = 0,
+	fireBracingUntil   = 0,
+	fireBracePending   = false,
+	preBraceWalkSpeed  = 16,
 	weaponRemote       = nil,
 	flyingMountBody    = nil,
 	setAntiRagdoll     = nil,
@@ -2489,7 +2493,26 @@ do
 		hooks.antiKnock = mountState.antiKnock
 		hooks.antiRagdoll = mountState.antiRagdoll
 		hooks.autoReequipReload = mountState.autoReequipReload
+		hooks.noHolsterOnShot = mountState.noHolsterOnShot
 		hooks.lastShotAt = hooks.lastShotAt or 0
+		hooks.sendingBypass = false
+		hooks.sendWeaponBypass = function(remote, ...)
+			local h = _G.StandOutSBR_Hooks
+			if not h or not remote or not remote.Parent then return end
+			h.sendingBypass = true
+			local packed = table.pack(...)
+			pcall(function()
+				remote:FireServer(table.unpack(packed, 1, packed.n))
+			end)
+			h.sendingBypass = false
+		end
+		hooks.canAutoProneShot = function()
+			local ch = LocalPlayer.Character
+			if not ch or ch:GetAttribute("WeaponDrawn") ~= "PTRD41" then return false end
+			if ch:GetAttribute("SBRProne") == true then return false end
+			local hm = ch:FindFirstChildOfClass("Humanoid")
+			return hm ~= nil and hm.Health > 0 and hm.SeatPart == nil
+		end
 		hooks.onDismount = function()
 			mountState.lastDismountAt = os.clock()
 			mountState.wasMounted = false
@@ -2511,46 +2534,107 @@ do
 			return ch and ch:FindFirstChild("HumanoidRootPart")
 		end
 
-		if not hooks.namecallInstalled and hookmetamethod and getnamecallmethod then
+		hooks.dispatchNamecall = function(origFn, self, method, ...)
+			local h = _G.StandOutSBR_Hooks
+			if h and h.active and not h.sendingBypass and not (checkcaller and checkcaller()) then
+				if method == "FireServer" or method == "fireServer" then
+					local a1 = select(1, ...)
+					if self == h.mountRemote and a1 == "Dismount" and h.onDismount then
+						pcall(h.onDismount)
+					elseif self == h.weaponRemote and a1 == "Fire" then
+						if h.noHolsterOnShot and h.canAutoProneShot and h.canAutoProneShot() then
+							if mountState.fireBracePending then return end
+							if h.onWeaponFire then pcall(h.onWeaponFire) end
+							local ch = LocalPlayer.Character
+							local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+							local rt = ch and ch:FindFirstChild("HumanoidRootPart")
+							local horiz = rt and Vector2.new(rt.AssemblyLinearVelocity.X, rt.AssemblyLinearVelocity.Z).Magnitude or 0
+							local isMoving = (horiz > 1.2) or (hm ~= nil and hm.MoveDirection.Magnitude > 0.05)
+							if not isMoving then
+								origFn(self, "Prone", true)
+								origFn(self, ...)
+								task.delay(0.12, function()
+									if isAlive() and ch and ch.Parent and ch:GetAttribute("SBRProne") == true then
+										h.sendWeaponBypass(self, "Prone", false)
+									end
+								end)
+								return
+							end
+							-- While walking, pause horizontal velocity briefly so the server accepts Prone(true), then fire & resume
+							mountState.fireBracePending = true
+							local packed = table.pack(...)
+							task.spawn(function()
+								pcall(function()
+									local t0 = os.clock()
+									local pingOk, pingVal = pcall(function() return LocalPlayer:GetNetworkPing() end)
+									local ping = (pingOk and tonumber(pingVal)) or 0.06
+									local stopWait = math.clamp(ping + 0.16, 0.22, 0.34)
+									local postWait = math.clamp(ping + 0.06, 0.09, 0.16)
+									if t0 >= mountState.fireBracingUntil then
+										mountState.preBraceWalkSpeed = (hm and hm.WalkSpeed > 0) and hm.WalkSpeed or (mountState.walkspeedOn and mountState.walkspeedVal or 16)
+									end
+									mountState.fireBracingUntil = t0 + stopWait + postWait + 0.40
+									if hm then
+										hm.WalkSpeed = 0
+										hm:Move(Vector3.zero, false)
+									end
+									if rt then
+										rt.AssemblyLinearVelocity = Vector3.new(0, rt.AssemblyLinearVelocity.Y, 0)
+									end
+									task.wait(stopWait)
+									if not isAlive() or not self.Parent or not ch.Parent or not hm or hm.Health <= 0 then
+										return
+									end
+									h.sendWeaponBypass(self, "Prone", true)
+									local pw = os.clock()
+									while isAlive() and ch.Parent and ch:GetAttribute("SBRProne") ~= true and (os.clock() - pw) < 0.34 do
+										task.wait(0.015)
+									end
+									if isAlive() and self.Parent and ch.Parent and hm.Health > 0 then
+										h.sendWeaponBypass(self, table.unpack(packed, 1, packed.n))
+										task.wait(postWait)
+									end
+									if ch and ch.Parent and ch:GetAttribute("SBRProne") == true then
+										task.delay(0.12, function()
+											if isAlive() and ch and ch.Parent and ch:GetAttribute("SBRProne") == true then
+												h.sendWeaponBypass(self, "Prone", false)
+											end
+										end)
+									end
+								end)
+								mountState.fireBracingUntil = 0
+								mountState.fireBracePending = false
+								local curCh = LocalPlayer.Character
+								local curHm = curCh and curCh:FindFirstChildOfClass("Humanoid")
+								if curHm and not curHm.SeatPart then
+									curHm.WalkSpeed = mountState.walkspeedOn and mountState.walkspeedVal or mountState.preBraceWalkSpeed
+								end
+							end)
+							return
+						end
+						if h.onWeaponFire then pcall(h.onWeaponFire) end
+					elseif self == h.weaponRemote and a1 == "Holster" and (h.autoReequipReload or h.noHolsterOnShot) and (os.clock() - (h.lastShotAt or 0)) <= 1.2 and not LocalPlayer:GetAttribute("SBRCourseMapOpen") then
+						return
+					end
+				elseif method == "ApplyImpulse" and h.antiRagdoll and h.getHrp and self == h.getHrp() then
+					return
+				end
+			end
+			return origFn(self, ...)
+		end
+
+		if hooks.namecallVersion ~= 2 and hookmetamethod and getnamecallmethod then
 			hooks.namecallInstalled = true
+			hooks.namecallVersion = 2
 			local origNamecall
-			origNamecall = hookmetamethod(game, "__namecall", newcclosure and newcclosure(function(self, ...)
+			local function onNamecall(self, ...)
 				local h = _G.StandOutSBR_Hooks
-				if h and h.active and not (checkcaller and checkcaller()) then
-					local method = getnamecallmethod()
-					if method == "FireServer" or method == "fireServer" then
-						local a1 = select(1, ...)
-						if self == h.mountRemote and a1 == "Dismount" and h.onDismount then
-							pcall(h.onDismount)
-						elseif self == h.weaponRemote and a1 == "Fire" and h.onWeaponFire then
-							pcall(h.onWeaponFire)
-						elseif self == h.weaponRemote and a1 == "Holster" and h.autoReequipReload and (os.clock() - (h.lastShotAt or 0)) <= 1.2 and not LocalPlayer:GetAttribute("SBRCourseMapOpen") then
-							return
-						end
-					elseif method == "ApplyImpulse" and h.antiRagdoll and h.getHrp and self == h.getHrp() then
-						return
-					end
+				if h and h.dispatchNamecall then
+					return h.dispatchNamecall(origNamecall, self, getnamecallmethod(), ...)
 				end
 				return origNamecall(self, ...)
-			end) or function(self, ...)
-				local h = _G.StandOutSBR_Hooks
-				if h and h.active and not (checkcaller and checkcaller()) then
-					local method = getnamecallmethod()
-					if method == "FireServer" or method == "fireServer" then
-						local a1 = select(1, ...)
-						if self == h.mountRemote and a1 == "Dismount" and h.onDismount then
-							pcall(h.onDismount)
-						elseif self == h.weaponRemote and a1 == "Fire" and h.onWeaponFire then
-							pcall(h.onWeaponFire)
-						elseif self == h.weaponRemote and a1 == "Holster" and h.autoReequipReload and (os.clock() - (h.lastShotAt or 0)) <= 1.2 and not LocalPlayer:GetAttribute("SBRCourseMapOpen") then
-							return
-						end
-					elseif method == "ApplyImpulse" and h.antiRagdoll and h.getHrp and self == h.getHrp() then
-						return
-					end
-				end
-				return origNamecall(self, ...)
-			end)
+			end
+			origNamecall = hookmetamethod(game, "__namecall", newcclosure and newcclosure(onNamecall) or onNamecall)
 		end
 
 		if getconnections and hookfunction then
@@ -2994,28 +3078,32 @@ makeToggle(tabMount.body, "Auto Re-Equip & Reload After Shot", true, 8, function
 	if _G.StandOutSBR_Hooks then _G.StandOutSBR_Hooks.autoReequipReload = v end
 	if not v then mountState.postShotUntil = 0 end
 end)
-makeToggle(tabMount.body, "No Oil Slip", false, 9, function(v)
+makeToggle(tabMount.body, "Keep Gun Out After Shot", true, 9, function(v)
+	mountState.noHolsterOnShot = v
+	if _G.StandOutSBR_Hooks then _G.StandOutSBR_Hooks.noHolsterOnShot = v end
+end)
+makeToggle(tabMount.body, "No Oil Slip", false, 10, function(v)
 	mountState.noOilSlip = v
 	if origInOil then
 		MountMotion.InOil = (v or mountState.antiKnock) and function() return false end or origInOil
 	end
 end)
-makeButton(tabMount.body, "Whistle Mount", 10, C_ACCENT, function()
+makeButton(tabMount.body, "Whistle Mount", 11, C_ACCENT, function()
 	pcall(function() mountRemote:FireServer("Whistle") end)
 end)
-makeButton(tabMount.body, "Dismount Mount", 11, C_PANEL, function()
+makeButton(tabMount.body, "Dismount Mount", 12, C_PANEL, function()
 	mountState.lastDismountAt = os.clock()
 	mountState.wasMounted = false
 	mountState.reboardUntil = 0
 	pcall(function() mountRemote:FireServer("Dismount") end)
 end)
 
-makeSection(tabMount.body, "Visuals & Movement", 12)
-makeToggle(tabMount.body, "Unlock Camera Zoom", false, 13, function(v)
+makeSection(tabMount.body, "Visuals & Movement", 13)
+makeToggle(tabMount.body, "Unlock Camera Zoom", false, 14, function(v)
 	mountState.unlockZoom = v
 	LocalPlayer.CameraMaxZoomDistance = v and 100000 or origMaxZoom
 end)
-makeToggle(tabMount.body, "Clear Fog & Vignette", false, 14, function(v)
+makeToggle(tabMount.body, "Clear Fog & Vignette", false, 15, function(v)
 	mountState.clearClimate = v
 	if v then
 		Lighting.FogEnd = 100000
@@ -3023,30 +3111,30 @@ makeToggle(tabMount.body, "Clear Fog & Vignette", false, 14, function(v)
 		if atmo then atmo.Density = 0 end
 	end
 end)
-mountState.mountDustTog = makeToggle(tabMount.body, "Remove Dust & Wind Effects", false, 15, function(v)
+mountState.mountDustTog = makeToggle(tabMount.body, "Remove Dust & Wind Effects", false, 16, function(v)
 	if mountState.applyNoDustWind then mountState.applyNoDustWind(v) end
 end)
-makeToggle(tabMount.body, "Instant Interactions", true, 16, function(v)
+makeToggle(tabMount.body, "Instant Interactions", true, 17, function(v)
 	setInstantPrompts(v)
 end)
-makeToggle(tabMount.body, "Walkspeed Override", false, 17, function(v)
+makeToggle(tabMount.body, "Walkspeed Override", false, 18, function(v)
 	mountState.walkspeedOn = v
 	if not v then
 		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 		if hum then hum.WalkSpeed = 16 end
 	end
 end)
-makeSlider(tabMount.body, "Walkspeed", 16, 120, 32, "%.0f", 18, function(v)
+makeSlider(tabMount.body, "Walkspeed", 16, 120, 32, "%.0f", 19, function(v)
 	mountState.walkspeedVal = v
 end)
-makeToggle(tabMount.body, "Fly (Works on Horse)", false, 19, function(v)
+makeToggle(tabMount.body, "Fly (Works on Horse)", false, 20, function(v)
 	mountState.flyOn = v
 	if not v then stopFly() end
 end)
-makeSlider(tabMount.body, "Fly Speed", 20, 250, 75, "%.0f", 20, function(v)
+makeSlider(tabMount.body, "Fly Speed", 20, 250, 75, "%.0f", 21, function(v)
 	mountState.flySpeed = v
 end)
-makeToggle(tabMount.body, "Noclip", false, 21, function(v)
+makeToggle(tabMount.body, "Noclip", false, 22, function(v)
 	mountState.noclipOn = v
 end)
 
@@ -4770,7 +4858,11 @@ do
 			end
 		end
 
-		if hum and mountState.walkspeedOn and not seat then
+		if now < mountState.fireBracingUntil and hum and hrp and not seat then
+			hum.WalkSpeed = 0
+			hum:Move(Vector3.zero, false)
+			hrp.AssemblyLinearVelocity = Vector3.new(0, hrp.AssemblyLinearVelocity.Y, 0)
+		elseif hum and mountState.walkspeedOn and not seat then
 			hum.WalkSpeed = mountState.walkspeedVal
 		end
 
@@ -4800,6 +4892,10 @@ do
 			end
 
 			if mountState.antiRagdoll and char then
+				if hum and hum.Health > 0 and not hum.BreakJointsOnDeath then
+					-- Keep PlayerController's ShiftLock facing loop active when Ragdoll clears BreakJointsOnDeath
+					hum.BreakJointsOnDeath = true
+				end
 				local wasRag = false
 				local torso = char:FindFirstChild("Torso")
 				if torso then
@@ -5054,6 +5150,18 @@ do
 				hrp.CFrame = CFrame.new(hrp.Position) * CFrame.Angles(0, yaw, 0)
 			end
 			hrp.AssemblyAngularVelocity = Vector3.zero
+		end
+	end))
+
+	trackConn(RunService.PreSimulation:Connect(function()
+		if not isAlive() or os.clock() >= mountState.fireBracingUntil then return end
+		local ch = LocalPlayer.Character
+		local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+		local rt = ch and ch:FindFirstChild("HumanoidRootPart")
+		if hm and rt and not hm.SeatPart then
+			hm.WalkSpeed = 0
+			hm:Move(Vector3.zero, false)
+			rt.AssemblyLinearVelocity = Vector3.new(0, rt.AssemblyLinearVelocity.Y, 0)
 		end
 	end))
 end
