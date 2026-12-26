@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v102 + SBR v26)
+-- Stand Out • Merged Universal Script (Main Game v102 + SBR v27)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -62,7 +62,7 @@ end
 
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v26"
+_G.StandOutSBR_Version  = "v27"
 
 local function isAlive()
 	return _G.StandOutSBR_ActiveID == _INSTANCE_ID
@@ -4242,6 +4242,10 @@ do
 			statusLbl.Text = "Status: In Match (" .. tostring(ph) .. " • Stage " .. tostring(raceFolder:GetAttribute("Stage") or "?") .. ")"
 			statusLbl.TextColor3 = C_ACCENT_SOFT
 			detailLbl.Text = "Auto-queue pauses until you return to lobby"
+		elseif raceFolder:GetAttribute("QueueRace") == true then
+			statusLbl.Text = "Status: In Match (Waiting for Players)"
+			statusLbl.TextColor3 = C_ACCENT_SOFT
+			detailLbl.Text = tostring(raceFolder:GetAttribute("QueueHere") or "Starting soon...")
 		elseif qFound then
 			statusLbl.Text = "Status: Match Found (" .. tostring(qMode or "Solo") .. ")"
 			statusLbl.TextColor3 = C_OK
@@ -4800,7 +4804,29 @@ do
 		local rt = ch and ch:FindFirstChild("HumanoidRootPart")
 		if not rt then return end
 		local p = pos or rt.Position
-		local under = Vector3.new(p.X, p.Y - 14, p.Z)
+		if stealthNav.holdPos then
+			local dx = stealthNav.holdPos.X - p.X
+			local dz = stealthNav.holdPos.Z - p.Z
+			if (dx * dx + dz * dz) < 144 then
+				-- Already hiding at this spot; keep exact depth without stacking -14 per tick
+				return
+			end
+		end
+		local surfaceY
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		rp.FilterDescendantsInstances = { ch }
+		local hit = workspace:Raycast(Vector3.new(p.X, math.max(p.Y + 80, 260), p.Z), Vector3.new(0, -700, 0), rp)
+		if hit then
+			surfaceY = hit.Position.Y
+		elseif autoState.lastSurfaceY and (not pos) then
+			surfaceY = autoState.lastSurfaceY
+		else
+			surfaceY = p.Y
+		end
+		autoState.lastSurfaceY = surfaceY
+		local minSafeY = (workspace.FallenPartsDestroyHeight or -500) + 60
+		local under = Vector3.new(p.X, math.max(minSafeY, surfaceY - 14), p.Z)
 		if (rt.Position - under).Magnitude > 6 then
 			stealthNav.tweenSegment(under, lookVec or rt.CFrame.LookVector, math.max(autoState.speed, 180), shouldCancelAuto)
 		end
@@ -4874,7 +4900,7 @@ do
 				updateAutoplayUI()
 				if autoState.hideWaiting then
 					autoState.busy = true
-					pcall(hideHere, rt.Position)
+					pcall(hideHere)
 					autoState.busy = false
 				end
 			else
@@ -4957,7 +4983,7 @@ do
 				autoState.statusText = string.format("Hiding • Start in %.1fs", math.max(0, goAt - nowSrv))
 				updateAutoplayUI()
 				if autoState.hideWaiting then
-					hideHere(rt.Position)
+					hideHere()
 				end
 				return
 			end
