@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v102 + SBR v29)
+-- Stand Out • Merged Universal Script (Main Game v102 + SBR v30)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -14,8 +14,7 @@ do
 	end
 	if (game.GameId == SBR_PLACE_ID) or (game.PlaceId == SBR_PLACE_ID) or (RS:FindFirstChild("SBR") ~= nil) then
 		_G.StandOut_ActiveID = nil
-		return (function()
---=====================================================================
+		return (function()--=====================================================================
 -- Stand Out • Steel Ball Run (SBR) Variant
 -- Target Place: 120918943126376 (Universe 8172250815 / ReplicatedStorage.SBR)
 -- Features:
@@ -62,7 +61,7 @@ end
 
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v29"
+_G.StandOutSBR_Version  = "v30"
 
 local function isAlive()
 	return _G.StandOutSBR_ActiveID == _INSTANCE_ID
@@ -128,7 +127,7 @@ do
 	end
 	function cfgStore.saveNow()
 		if cfgStore.loading or type(writefile) ~= "function" then return end
-		local data = { _v10CarrierFix = true }
+		local data = { _v10CarrierFix = true, _v29AutoSpeedFix = true, _v30AutoSpeedFix = true }
 		for k, c in pairs(cfgStore.controls) do
 			local ok, val = pcall(c.get)
 			if ok and val ~= nil then
@@ -167,10 +166,12 @@ do
 				pcall(c.set, val)
 			end
 		end
-		if not cfgStore.raw._v29AutoSpeedFix then
+		if not cfgStore.raw._v30AutoSpeedFix then
+			cfgStore.raw._v30AutoSpeedFix = true
 			cfgStore.raw._v29AutoSpeedFix = true
-			if type(cfgStore.raw["sld:Autoplay Speed"]) == "number" and cfgStore.raw["sld:Autoplay Speed"] > 185 and cfgStore.controls["sld:Autoplay Speed"] then
-				pcall(cfgStore.controls["sld:Autoplay Speed"].set, 165)
+			local curSpd = tonumber(cfgStore.raw["sld:Autoplay Speed"])
+			if (not curSpd or curSpd < 175 or curSpd > 205) and cfgStore.controls["sld:Autoplay Speed"] then
+				pcall(cfgStore.controls["sld:Autoplay Speed"].set, 185)
 			end
 			if type(cfgStore.raw["sld:Max Finish Lead (s)"]) == "number" and cfgStore.raw["sld:Max Finish Lead (s)"] > 12 and cfgStore.controls["sld:Max Finish Lead (s)"] then
 				pcall(cfgStore.controls["sld:Max Finish Lead (s)"].set, 7)
@@ -366,6 +367,8 @@ local stealthNav = {
 	savedCF = nil,
 	bv = nil,
 	noclipParts = {},
+	mountModel = nil,
+	mountBody = nil,
 	holdPos = nil,
 	holdLook = nil,
 	conn = nil,
@@ -377,6 +380,38 @@ do
 		return (f.Magnitude > 0.01) and f.Unit or Vector3.new(0, 0, -1)
 	end
 
+	local function getMountedInfo(hm)
+		local seat = hm and hm.SeatPart
+		if not seat then return nil, nil end
+		local mdl = seat.Parent
+		while mdl and not mdl:FindFirstChild("Body") and mdl ~= workspace and mdl ~= workspace.Game do
+			mdl = mdl.Parent
+		end
+		local body = mdl and mdl:FindFirstChild("Body")
+		if body and body:IsA("BasePart") then
+			return mdl, body
+		end
+		return nil, nil
+	end
+
+	local function applyNoclipTree(rootInst)
+		if not rootInst then return end
+		for _, p in ipairs(rootInst:GetDescendants()) do
+			if p:IsA("BasePart") and p.CanCollide then
+				if stealthNav.noclipParts[p] == nil then stealthNav.noclipParts[p] = true end
+				p.CanCollide = false
+			end
+		end
+	end
+
+	local function disableMountDrives(mBody)
+		if not mBody then return end
+		local mf = mBody:FindFirstChild("MountDriveForce")
+		local ma = mBody:FindFirstChild("MountDriveAlign")
+		if mf and mf.Enabled then mf.Enabled = false end
+		if ma and ma.Enabled then ma.Enabled = false end
+	end
+
 	local function ensureStepConn()
 		if stealthNav.conn then return end
 		stealthNav.conn = RunService.Heartbeat:Connect(function()
@@ -385,37 +420,47 @@ do
 			local hm = ch and ch:FindFirstChildOfClass("Humanoid")
 			local rt = ch and ch:FindFirstChild("HumanoidRootPart")
 			if not ch or not rt or not hm or hm.Health <= 0 then return end
-			if not stealthNav.bv or stealthNav.bv.Parent ~= rt then
+			local mMdl, mBody = getMountedInfo(hm)
+			stealthNav.mountModel = mMdl
+			stealthNav.mountBody = mBody
+			local targetPart = mBody or rt
+			if not stealthNav.bv or stealthNav.bv.Parent ~= targetPart then
 				if stealthNav.bv then pcall(function() stealthNav.bv:Destroy() end) end
 				local bv = Instance.new("BodyVelocity")
 				bv.Name = "StandOut_StealthBV"
-				bv.MaxForce = Vector3.new(1e7, 1e7, 1e7)
+				bv.MaxForce = Vector3.new(1e8, 1e8, 1e8)
 				bv.Velocity = Vector3.zero
-				bv.Parent = rt
+				bv.Parent = targetPart
 				stealthNav.bv = bv
 			end
-			for _, p in ipairs(ch:GetDescendants()) do
-				if p:IsA("BasePart") and p.CanCollide then
-					if stealthNav.noclipParts[p] == nil then stealthNav.noclipParts[p] = true end
-					p.CanCollide = false
-				end
+			applyNoclipTree(ch)
+			if mMdl then
+				applyNoclipTree(mMdl)
+				disableMountDrives(mBody)
 			end
 			if stealthNav.holdPos then
-				local lk = flatDir(stealthNav.holdLook or rt.CFrame.LookVector)
-				rt.CFrame = CFrame.lookAt(stealthNav.holdPos, stealthNav.holdPos + lk)
+				local lk = flatDir(stealthNav.holdLook or targetPart.CFrame.LookVector)
+				targetPart.CFrame = CFrame.lookAt(stealthNav.holdPos, stealthNav.holdPos + lk)
+				stealthNav.bv.Velocity = Vector3.zero
+				targetPart.AssemblyLinearVelocity = Vector3.zero
+				targetPart.AssemblyAngularVelocity = Vector3.zero
+				if targetPart ~= rt then
+					rt.AssemblyLinearVelocity = Vector3.zero
+					rt.AssemblyAngularVelocity = Vector3.zero
+				end
 			end
-			rt.AssemblyLinearVelocity = Vector3.zero
-			rt.AssemblyAngularVelocity = Vector3.zero
 			if hm.PlatformStand then hm.PlatformStand = false end
 		end)
 	end
 
-	function stealthNav.begin()
+	function stealthNav.begin(opts)
 		local ch = LocalPlayer.Character
 		local rt = ch and ch:FindFirstChild("HumanoidRootPart")
 		local hm = ch and ch:FindFirstChildOfClass("Humanoid")
 		if not ch or not rt or not hm or hm.Health <= 0 then return false end
-		if hm.SeatPart then
+		local forceDismount = type(opts) == "table" and opts.forceDismount == true
+		local mMdl, mBody = getMountedInfo(hm)
+		if forceDismount and hm.SeatPart then
 			stealthNav.busyDismounting = true
 			pcall(function() mountRemote:FireServer("Dismount") end)
 			hm.Sit = false
@@ -425,9 +470,12 @@ do
 				task.wait(0.03)
 			end
 			stealthNav.busyDismounting = false
+			mMdl, mBody = nil, nil
 		end
+		stealthNav.mountModel = mMdl
+		stealthNav.mountBody = mBody
 		if not stealthNav.savedCF then
-			stealthNav.savedCF = rt.CFrame
+			stealthNav.savedCF = (mBody and mBody.CFrame) or rt.CFrame
 		end
 		stealthNav.active = true
 		ensureStepConn()
@@ -442,24 +490,43 @@ do
 	function stealthNav.tweenSegment(targetPos, lookVec, speed, cancelFn, expectedOp)
 		local ch = LocalPlayer.Character
 		local rt = ch and ch:FindFirstChild("HumanoidRootPart")
+		local hm = ch and ch:FindFirstChildOfClass("Humanoid")
 		if not ch or not rt then return false end
 		stealthNav.holdPos = nil
 		local myOp = expectedOp or stealthNav.opId
-		local startPos = rt.Position
+		local _, mBody0 = getMountedInfo(hm)
+		local startPos = (mBody0 or rt).Position
 		local dist = (targetPos - startPos).Magnitude
-		local dur = math.max(0.04, dist / (speed or 175))
+		local spd = speed or 185
+		local dur = math.max(0.04, dist / spd)
 		local t0 = os.clock()
 		local lk = flatDir(lookVec or (targetPos - startPos))
+		local moveVel = (dist > 0.15) and ((targetPos - startPos).Unit * math.min(spd, dist / dur)) or Vector3.zero
 		while isAlive() and stealthNav.active and stealthNav.opId == myOp do
 			if cancelFn and cancelFn() then return false end
 			local curCh = LocalPlayer.Character
 			local curRt = curCh and curCh:FindFirstChild("HumanoidRootPart")
-			if not curRt then return false end
+			local curHm = curCh and curCh:FindFirstChildOfClass("Humanoid")
+			if not curCh or not curRt or not curHm or curHm.Health <= 0 then return false end
+			local mMdl, mBody = getMountedInfo(curHm)
+			local activePart = mBody or curRt
+			if mBody then
+				disableMountDrives(mBody)
+				if mMdl then applyNoclipTree(mMdl) end
+			end
 			local a = math.clamp((os.clock() - t0) / dur, 0, 1)
 			local p = startPos:Lerp(targetPos, a)
-			curRt.CFrame = CFrame.lookAt(p, p + lk)
-			curRt.AssemblyLinearVelocity = Vector3.zero
-			curRt.AssemblyAngularVelocity = Vector3.zero
+			local segVel = (a >= 1) and Vector3.zero or moveVel
+			if stealthNav.bv and stealthNav.bv.Parent == activePart then
+				stealthNav.bv.Velocity = segVel
+			end
+			activePart.CFrame = CFrame.lookAt(p, p + lk)
+			activePart.AssemblyLinearVelocity = segVel
+			activePart.AssemblyAngularVelocity = Vector3.zero
+			if activePart ~= curRt then
+				curRt.AssemblyLinearVelocity = segVel
+				curRt.AssemblyAngularVelocity = Vector3.zero
+			end
 			if a >= 1 then return true end
 			RunService.Heartbeat:Wait()
 		end
@@ -468,20 +535,23 @@ do
 
 	function stealthNav.tweenUnderground(targetPos, opts)
 		opts = opts or {}
-		if not stealthNav.begin() then return false end
+		if not stealthNav.begin(opts) then return false end
 		stealthNav.opId += 1
 		local myOp = stealthNav.opId
 		local ch = LocalPlayer.Character
 		local rt = ch and ch:FindFirstChild("HumanoidRootPart")
+		local hm = ch and ch:FindFirstChildOfClass("Humanoid")
 		if not rt then return false end
-		local depth = opts.depth or 12
-		local speed = opts.speed or 180
+		local _, mBody = getMountedInfo(hm)
+		local startRef = mBody or rt
+		local depth = opts.depth or (mBody and 10 or 12)
+		local speed = opts.speed or 185
 		local lookVec = opts.lookVec
 		local cancelFn = opts.cancelFn
-		local cruiseY = math.min(rt.Position.Y, targetPos.Y) - depth
-		local s1 = Vector3.new(rt.Position.X, cruiseY, rt.Position.Z)
+		local cruiseY = math.min(startRef.Position.Y, targetPos.Y) - depth
+		local s1 = Vector3.new(startRef.Position.X, cruiseY, startRef.Position.Z)
 		local s2 = Vector3.new(targetPos.X, cruiseY, targetPos.Z)
-		if not stealthNav.tweenSegment(s1, lookVec or (targetPos - rt.Position), speed, cancelFn, myOp) then return false end
+		if not stealthNav.tweenSegment(s1, lookVec or (targetPos - startRef.Position), speed, cancelFn, myOp) then return false end
 		if not stealthNav.tweenSegment(s2, lookVec or (s2 - s1), speed, cancelFn, myOp) then return false end
 		return stealthNav.tweenSegment(targetPos, lookVec, speed, cancelFn, myOp)
 	end
@@ -493,24 +563,33 @@ do
 		stealthNav.holdLook = nil
 		local ch = LocalPlayer.Character
 		local rt = ch and ch:FindFirstChild("HumanoidRootPart")
-		if stealthNav.active and returnToSavedPos and rt and stealthNav.savedCF then
+		local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+		local _, mBody = getMountedInfo(hm)
+		local activePart = mBody or rt
+		if stealthNav.active and returnToSavedPos and activePart and stealthNav.savedCF then
 			local dest = stealthNav.savedCF.Position
-			local cruiseY = math.min(rt.Position.Y, dest.Y) - 12
+			local cruiseY = math.min(activePart.Position.Y, dest.Y) - 10
 			pcall(function()
-				stealthNav.tweenSegment(Vector3.new(dest.X, cruiseY, dest.Z), stealthNav.savedCF.LookVector, 200, nil, myOp)
+				stealthNav.tweenSegment(Vector3.new(dest.X, cruiseY, dest.Z), stealthNav.savedCF.LookVector, 190, nil, myOp)
 				stealthNav.tweenSegment(dest, stealthNav.savedCF.LookVector, 180, nil, myOp)
-				if stealthNav.opId == myOp and rt.Parent then
-					rt.CFrame = stealthNav.savedCF
+				if stealthNav.opId == myOp and activePart.Parent then
+					activePart.CFrame = stealthNav.savedCF
 				end
 			end)
 		end
 		if stealthNav.opId ~= myOp then return end
 		stealthNav.active = false
+		stealthNav.mountModel = nil
+		stealthNav.mountBody = nil
 		if stealthNav.bv then
 			pcall(function() stealthNav.bv:Destroy() end)
 			stealthNav.bv = nil
 		end
-		if rt and rt.Parent then
+		if activePart and activePart.Parent then
+			activePart.AssemblyLinearVelocity = Vector3.zero
+			activePart.AssemblyAngularVelocity = Vector3.zero
+		end
+		if rt and rt.Parent and activePart ~= rt then
 			rt.AssemblyLinearVelocity = Vector3.zero
 			rt.AssemblyAngularVelocity = Vector3.zero
 		end
@@ -526,6 +605,8 @@ do
 	registerCleanup(function()
 		stealthNav.active = false
 		stealthNav.holdPos = nil
+		stealthNav.mountModel = nil
+		stealthNav.mountBody = nil
 		if stealthNav.conn then
 			pcall(function() stealthNav.conn:Disconnect() end)
 			stealthNav.conn = nil
@@ -4141,12 +4222,13 @@ do
 		smartFinish = true,
 		hideWaiting = true,
 		autoVote = true,
-		speed = 165,
+		speed = 185,
 		finishLeadSec = 7,
-		chaserSpeed = 90,
+		chaserSpeed = 95,
 		prevRivalDist = nil,
 		prevRivalTime = nil,
 		courseCompletedStage = nil,
+		lastCourseIdx = nil,
 		statusText = "Idle",
 		detailText = "Enable Autoplay SBR Match to automate stages",
 		lastConsumeAt = 0,
@@ -4620,22 +4702,35 @@ do
 	end
 
 	local function getClosestNonFinishedRivalDist(finishPos, fwdDir)
-		if not finishPos then return 1e9, 0 end
+		if not finishPos then return 1e9, 0, false end
 		local minDist = 1e9
 		local countActive = 0
+		local anyFinished = false
 		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= LocalPlayer and plr:GetAttribute("RaceTime") == nil and (plr:GetAttribute("SBRLives") or 1) > 0 then
-				local ch = plr.Character
-				local rt = ch and ch:FindFirstChild("HumanoidRootPart")
-				local hm = ch and ch:FindFirstChildOfClass("Humanoid")
-				if rt and hm and hm.Health > 0 then
-					countActive += 1
-					local d = (rt.Position - finishPos).Magnitude
-					if d < minDist then minDist = d end
+			if plr ~= LocalPlayer and (plr:GetAttribute("SBRLives") or 1) > 0 then
+				if plr:GetAttribute("RaceTime") ~= nil then
+					anyFinished = true
+				else
+					local ch = plr.Character
+					local rt = ch and ch:FindFirstChild("HumanoidRootPart")
+					local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+					if rt and hm and hm.Health > 0 then
+						countActive += 1
+						local d = (rt.Position - finishPos).Magnitude
+						if d < minDist then minDist = d end
+					end
 				end
 			end
 		end
 		local botsF = raceFolder:FindFirstChild((okRCQ and rcMod and rcMod.BotFolder) or "Bots")
+		if botsF then
+			for _, b in ipairs(botsF:GetChildren()) do
+				if b:GetAttribute("RaceTime") ~= nil then
+					anyFinished = true
+					break
+				end
+			end
+		end
 		local wsGame = workspace:FindFirstChild("Game")
 		local mountsF = wsGame and wsGame:FindFirstChild("Mounts")
 		if mountsF then
@@ -4646,7 +4741,9 @@ do
 					if not hum or hum.Health > 0 then
 						local bName = (hum and hum.DisplayName ~= "" and hum.DisplayName) or m:GetAttribute("MountName")
 						local bCfg = (botsF and bName) and botsF:FindFirstChild(bName) or nil
-						if not bCfg or bCfg:GetAttribute("RaceTime") == nil then
+						if bCfg and bCfg:GetAttribute("RaceTime") ~= nil then
+							anyFinished = true
+						else
 							local bp = getTargetPos(pilot) or getTargetPos(m)
 							if bp then
 								countActive += 1
@@ -4658,7 +4755,7 @@ do
 				end
 			end
 		end
-		return minDist, countActive
+		return minDist, countActive, anyFinished
 	end
 
 	local function tryVoteIfNeeded()
@@ -4833,7 +4930,9 @@ do
 		local surfaceY
 		local rp = RaycastParams.new()
 		rp.FilterType = Enum.RaycastFilterType.Exclude
-		rp.FilterDescendantsInstances = { ch }
+		local excl = { ch }
+		if stealthNav.mountModel then table.insert(excl, stealthNav.mountModel) end
+		rp.FilterDescendantsInstances = excl
 		local hit = workspace:Raycast(Vector3.new(p.X, math.max(p.Y + 80, 260), p.Z), Vector3.new(0, -700, 0), rp)
 		if hit then
 			surfaceY = hit.Position.Y
@@ -4844,7 +4943,8 @@ do
 		end
 		autoState.lastSurfaceY = surfaceY
 		local minSafeY = (workspace.FallenPartsDestroyHeight or -500) + 60
-		local under = Vector3.new(p.X, math.max(minSafeY, surfaceY - 14), p.Z)
+		local hideDepth = stealthNav.mountBody and 9.5 or 13
+		local under = Vector3.new(p.X, math.max(minSafeY, surfaceY - hideDepth), p.Z)
 		if (rt.Position - under).Magnitude > 6 then
 			stealthNav.tweenSegment(under, lookVec or rt.CFrame.LookVector, math.max(autoState.speed, 180), shouldCancelAuto)
 		end
@@ -4929,9 +5029,10 @@ do
 			autoState.lastChar = ch
 			autoState.stagingWaitSince = nil
 			autoState.courseCompletedStage = nil
+			autoState.lastCourseIdx = nil
 			autoState.prevRivalDist = nil
 			autoState.prevRivalTime = nil
-			autoState.chaserSpeed = 90
+			autoState.chaserSpeed = 95
 			stealthNav.holdPos = nil
 			table.clear(autoState.partCooldowns)
 		end
@@ -5012,8 +5113,8 @@ do
 			end
 
 			-- Check closest non-finished rival distance to Finish first
-			local rivalDist, activeRivals = getClosestNonFinishedRivalDist(finPos, fwdFlat)
-			local rivalDangerous = (autoState.smartFinish and finPos and rivalDist < 550)
+			local rivalDist, activeRivals, anyRivalFinished = getClosestNonFinishedRivalDist(finPos, fwdFlat)
+			local rivalDangerous = (autoState.smartFinish and finPos and (anyRivalFinished or rivalDist < 720))
 
 			-- Case C: Active Corpse Part Hunting (higher priority unless someone is about to steal 1st place!)
 			if autoState.collectParts and not rivalDangerous then
@@ -5047,53 +5148,66 @@ do
 				end
 			end
 
-			-- Case E: Progress underground along Course checkpoints to Pre-Finish Staging
+			-- Case E: Progress underground along Course checkpoints to Pre-Finish Staging (outside Leap.Goal = 500)
 			if not finPos then
 				if autoState.hideWaiting then hideHere(rt.Position) end
 				return
 			end
-			local stageSpot = finPos - fwdFlat * 95 - Vector3.new(0, 12, 0)
+			local stageSpot = finPos - fwdFlat * 540 - Vector3.new(0, 9.5, 0)
+			local distToFinXZ = (Vector3.new(myPos.X, 0, myPos.Z) - Vector3.new(finPos.X, 0, finPos.Z)).Magnitude
+			local maxStageCpIdx = #courseParts
+			if autoState.smartFinish and not anyRivalFinished then
+				for i = #courseParts, 1, -1 do
+					local dFin = (Vector3.new(courseParts[i].Position.X, 0, courseParts[i].Position.Z) - Vector3.new(finPos.X, 0, finPos.Z)).Magnitude
+					if dFin >= 530 then
+						maxStageCpIdx = i
+						local cpPos = courseParts[i].Position
+						stageSpot = Vector3.new(cpPos.X, cpPos.Y - 9.5, cpPos.Z)
+						break
+					end
+				end
+			end
 			local distToStage = (Vector3.new(myPos.X, 0, myPos.Z) - Vector3.new(stageSpot.X, 0, stageSpot.Z)).Magnitude
 
-			if distToStage > 180 or autoState.courseCompletedStage ~= stg then
+			if (distToStage > 180 and distToFinXZ > 530) or (autoState.courseCompletedStage or 0) < stg then
 				autoState.stagingWaitSince = nil
 				autoState.statusText = string.format("Advancing Stage %d (%d studs)", stg, math.round((myPos - finPos).Magnitude))
 				updateAutoplayUI()
 
-				-- Visit Course checkpoints sequentially (never skip!) underground under Leap speed limit
+				-- Visit Course checkpoints sequentially underground while mounted under Leap speed limit
 				if not stealthNav.begin() then return end
 				stealthNav.holdPos = nil
 				local startIdx = 1
 				local bestSq = 1e18
-				for i, cp in ipairs(courseParts) do
+				for i = 1, maxStageCpIdx do
+					local cp = courseParts[i]
 					local dSq = (cp.Position - myPos).Magnitude
 					if dSq < bestSq then
 						bestSq = dSq
-						startIdx = math.min(#courseParts, i + 1)
+						startIdx = math.min(maxStageCpIdx, i + 1)
 					end
 				end
-				-- If still near stage start, make sure checkpoint 1 isn't missed
-				if bestSq > 350 and startIdx > 1 and (courseParts[1].Position - myPos).Magnitude < (courseParts[startIdx].Position - myPos).Magnitude then
+				if bestSq > 350 and startIdx > 1 and maxStageCpIdx >= 1 and (courseParts[1].Position - myPos).Magnitude < (courseParts[startIdx].Position - myPos).Magnitude then
 					startIdx = 1
 				end
 
 				local lastPt = myPos
-				for i = startIdx, #courseParts do
+				for i = startIdx, maxStageCpIdx do
 					if shouldCancelAuto() or LocalPlayer:GetAttribute("RaceTime") ~= nil or (raceFolder:GetAttribute("Phase") ~= "Race") then
 						break
 					end
 					local cp = courseParts[i]
-					local wpTarget = cp.Position - Vector3.new(0, 10, 0)
+					local wpTarget = cp.Position - Vector3.new(0, 9.5, 0)
 					autoState.statusText = string.format("Course %d/%d • %d studs left", i, #courseParts, math.round((cp.Position - finPos).Magnitude))
 					updateAutoplayUI()
 					local okSeg = stealthNav.tweenSegment(wpTarget, cp.Position - lastPt, autoState.speed, function()
 						if shouldCancelAuto() or (raceFolder:GetAttribute("Phase") ~= "Race") or LocalPlayer:GetAttribute("RaceTime") ~= nil then
 							return true
 						end
-						-- Interrupt course travel if a Corpse Part spawns in Stage 2/3 & 2nd place isn't about to win
+						-- Interrupt course travel if a Corpse Part spawns & 2nd place isn't about to win
 						if autoState.collectParts then
-							local rd = getClosestNonFinishedRivalDist(finPos, fwdFlat)
-							if rd > 650 and getClosestGroundCorpsePart(rt.Position) ~= nil then
+							local rd, _, finYet = getClosestNonFinishedRivalDist(finPos, fwdFlat)
+							if not finYet and rd > 850 and getClosestGroundCorpsePart(rt.Position) ~= nil then
 								return true
 							end
 						end
@@ -5105,10 +5219,13 @@ do
 
 				if not shouldCancelAuto() and (raceFolder:GetAttribute("Phase") == "Race") and LocalPlayer:GetAttribute("RaceTime") == nil then
 					autoState.courseCompletedStage = stg
-					if autoState.collectParts and getClosestNonFinishedRivalDist(finPos, fwdFlat) > 650 and getClosestGroundCorpsePart(rt.Position) ~= nil then
+					autoState.lastCourseIdx = maxStageCpIdx
+					if autoState.collectParts and not anyRivalFinished and getClosestNonFinishedRivalDist(finPos, fwdFlat) > 850 and getClosestGroundCorpsePart(rt.Position) ~= nil then
 						return
 					end
-					stealthNav.tweenSegment(stageSpot, fwdFlat, autoState.speed, shouldCancelAuto)
+					if autoState.smartFinish and not anyRivalFinished then
+						stealthNav.tweenSegment(stageSpot, fwdFlat, autoState.speed, shouldCancelAuto)
+					end
 				end
 			end
 
@@ -5116,7 +5233,7 @@ do
 				return
 			end
 
-			-- Case F: At Pre-Finish Underground Staging — Dynamic 5-10s lead ahead of fastest chaser
+			-- Case F: At Pre-Finish Staging (outside Leap.Goal=500) — Dynamic 5-10s lead ahead of fastest chaser
 			if not autoState.stagingWaitSince then
 				autoState.stagingWaitSince = os.clock()
 			end
@@ -5129,8 +5246,8 @@ do
 				local dtR = nowClk - autoState.prevRivalTime
 				if dtR >= 0.35 then
 					local instSpd = (autoState.prevRivalDist - rivalDist) / dtR
-					if instSpd > 20 and instSpd < 160 then
-						autoState.chaserSpeed = math.clamp((autoState.chaserSpeed or 90) * 0.72 + instSpd * 0.28, 60, 140)
+					if instSpd > 20 and instSpd < 190 then
+						autoState.chaserSpeed = math.clamp((autoState.chaserSpeed or 95) * 0.72 + instSpd * 0.28, 65, 165)
 					end
 					autoState.prevRivalDist = rivalDist
 					autoState.prevRivalTime = nowClk
@@ -5140,8 +5257,9 @@ do
 				autoState.prevRivalTime = nowClk
 			end
 
-			local chaserSpd = autoState.chaserSpeed or 90
+			local chaserSpd = autoState.chaserSpeed or 95
 			local estRivalETA = (rivalDist < 1e8) and (rivalDist / chaserSpd) or 999
+			local sprintTime = math.max(1.5, ((finPos - stageSpot).Magnitude + 30) / math.max(autoState.speed, 160))
 			local elapsed = workspace:GetServerTimeNow() - goAt
 			local leastTbl = (okRCQ and type(rcMod) == "table" and rcMod.LeastTime) or {}
 			local minTime = tonumber(leastTbl[stg]) or 30
@@ -5150,19 +5268,19 @@ do
 			local readyByMinTime = elapsed >= (minTime + 2)
 			local shouldCross = false
 			if readyByMinTime then
-				if not autoState.smartFinish then
+				if anyRivalFinished or not autoState.smartFinish then
 					shouldCross = true
-				elseif rivalDist <= 310 then
-					shouldCross = true -- immediate win guard
-				elseif estRivalETA <= autoState.finishLeadSec and elapsed >= (minTime + 5) then
-					shouldCross = true -- beat leading chaser dynamically by target lead seconds
-				elseif (activeRivals == 0 and elapsed >= (minTime + 10)) or waitDur >= 90 then
+				elseif rivalDist <= 560 then
+					shouldCross = true -- immediate win guard from 540 staging
+				elseif estRivalETA <= (autoState.finishLeadSec + sprintTime) and elapsed >= (minTime + 3) then
+					shouldCross = true -- beat fastest chaser dynamically by target lead seconds
+				elseif (activeRivals == 0 and elapsed >= (minTime + 8)) or waitDur >= 90 then
 					shouldCross = true -- nobody racing / prevent stalling forever
 				end
 			end
 
 			if not shouldCross then
-				if autoState.collectParts and rivalDist > 850 then
+				if autoState.collectParts and rivalDist > 950 then
 					local cPart = getClosestGroundCorpsePart(stageSpot)
 					if cPart then
 						collectCorpsePartStep(cPart)
@@ -5180,17 +5298,25 @@ do
 				return
 			end
 
-			-- Cross Finish 1st cleanly along Finish level then hide underground
-			autoState.statusText = "Crossing Finish 1st!"
+			-- Cross Finish 1st cleanly along remaining final checkpoints & Finish level then hide underground
+			autoState.statusText = "Crossing Finish!"
 			updateAutoplayUI()
-			local preGate = finPos - fwdFlat * 25 - Vector3.new(0, 5, 0)
-			local postGate = finPos + fwdFlat * 22 - Vector3.new(0, 0.5, 0)
+			local tailStart = (autoState.lastCourseIdx or maxStageCpIdx) + 1
+			for i = tailStart, #courseParts do
+				if shouldCancelAuto() or LocalPlayer:GetAttribute("RaceTime") ~= nil or (raceFolder:GetAttribute("Phase") ~= "Race") then
+					break
+				end
+				local cp = courseParts[i]
+				stealthNav.tweenSegment(cp.Position - Vector3.new(0, 5, 0), fwdFlat, autoState.speed, shouldCancelAuto)
+			end
+			local preGate = finPos - fwdFlat * 35 - Vector3.new(0, 2.5, 0)
+			local postGate = finPos + fwdFlat * 26 + Vector3.new(0, 0.5, 0)
 			stealthNav.tweenSegment(preGate, fwdFlat, autoState.speed, shouldCancelAuto)
 			stealthNav.tweenSegment(postGate, fwdFlat, autoState.speed, shouldCancelAuto)
 			stealthNav.setHold(postGate, fwdFlat)
 			local tFin = os.clock()
 			while (os.clock() - tFin) < 2.5 and not shouldCancelAuto() and LocalPlayer:GetAttribute("RaceTime") == nil and raceFolder:GetAttribute("Phase") == "Race" do
-				local sweep = finPos + fwdFlat * (24 + ((os.clock() - tFin) * 20)) - Vector3.new(0, 0.5, 0)
+				local sweep = finPos + fwdFlat * (28 + ((os.clock() - tFin) * 20)) + Vector3.new(0, 0.5, 0)
 				stealthNav.setHold(sweep, fwdFlat)
 				task.wait(0.1)
 			end
@@ -5239,7 +5365,7 @@ do
 		autoState.autoVote = v
 	end)
 
-	makeSlider(tabAuto.body, "Autoplay Speed", 80, 235, 165, 5, 13, function(v)
+	makeSlider(tabAuto.body, "Autoplay Speed", 80, 210, 185, 5, 13, function(v)
 		autoState.speed = v
 	end)
 
@@ -6963,15 +7089,14 @@ end
 
 if cfgStore then cfgStore.applyLoaded() end
 selectTab(tabCorpse)
-end)()
-	end
-end
-
-if type(_G.StandOutSBR_Cleanup) == "function" then
-	pcall(_G.StandOutSBR_Cleanup)
-	_G.StandOutSBR_Cleanup = nil
-end
---!nocheck
+		end)()
+	else
+		if type(_G.StandOutSBR_Cleanup) == "function" then
+			pcall(_G.StandOutSBR_Cleanup)
+			_G.StandOutSBR_Cleanup = nil
+		end
+		_G.StandOutSBR_ActiveID = nil
+		return (function()--!nocheck
 --=====================================================================
 -- Stand Out Dashboard v85
 --   * Fixed TabBar divider SortOrder & Header countLabel badge spacing
@@ -23653,3 +23778,6 @@ appMod.autoLoadConfig()
 		end
 	end)
 end)()
+		end)()
+	end
+end
