@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v102 + SBR v31)
+-- Stand Out • Merged Universal Script (Main Game v122 + SBR v37)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -61,7 +61,7 @@ end
 
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v31"
+_G.StandOutSBR_Version  = "v37"
 
 local function isAlive()
 	return _G.StandOutSBR_ActiveID == _INSTANCE_ID
@@ -127,7 +127,7 @@ do
 	end
 	function cfgStore.saveNow()
 		if cfgStore.loading or type(writefile) ~= "function" then return end
-		local data = { _v10CarrierFix = true, _v29AutoSpeedFix = true, _v30AutoSpeedFix = true }
+		local data = { _v10CarrierFix = true, _v29AutoSpeedFix = true, _v30AutoSpeedFix = true, _v33AutoSpeedFix = true }
 		for k, c in pairs(cfgStore.controls) do
 			local ok, val = pcall(c.get)
 			if ok and val ~= nil then
@@ -166,12 +166,13 @@ do
 				pcall(c.set, val)
 			end
 		end
-		if not cfgStore.raw._v30AutoSpeedFix then
+		if not cfgStore.raw._v33AutoSpeedFix then
+			cfgStore.raw._v33AutoSpeedFix = true
 			cfgStore.raw._v30AutoSpeedFix = true
 			cfgStore.raw._v29AutoSpeedFix = true
 			local curSpd = tonumber(cfgStore.raw["sld:Autoplay Speed"])
-			if (not curSpd or curSpd < 175 or curSpd > 205) and cfgStore.controls["sld:Autoplay Speed"] then
-				pcall(cfgStore.controls["sld:Autoplay Speed"].set, 185)
+			if (not curSpd or curSpd > 160) and cfgStore.controls["sld:Autoplay Speed"] then
+				pcall(cfgStore.controls["sld:Autoplay Speed"].set, 150)
 			end
 			if type(cfgStore.raw["sld:Max Finish Lead (s)"]) == "number" and cfgStore.raw["sld:Max Finish Lead (s)"] > 12 and cfgStore.controls["sld:Max Finish Lead (s)"] then
 				pcall(cfgStore.controls["sld:Max Finish Lead (s)"].set, 7)
@@ -456,15 +457,22 @@ do
 			end
 			if stealthNav.holdPos then
 				local lk = flatDir(stealthNav.holdLook or targetPart.CFrame.LookVector)
-				local delta = stealthNav.holdPos - targetPart.Position
-				local d = delta.Magnitude
-				stealthNav.bg.CFrame = CFrame.lookAlong(targetPart.Position, lk)
-				if d > 1.5 then
-					stealthNav.bv.Velocity = delta.Unit * math.min(120, d * 8)
+				if mBody then
+					local delta = stealthNav.holdPos - targetPart.Position
+					local d = delta.Magnitude
+					stealthNav.bg.CFrame = CFrame.lookAlong(targetPart.Position, lk)
+					if d > 1.5 then
+						stealthNav.bv.Velocity = delta.Unit * math.min(120, d * 8)
+					else
+						stealthNav.bv.Velocity = Vector3.zero
+					end
+					targetPart.AssemblyAngularVelocity = Vector3.zero
 				else
 					stealthNav.bv.Velocity = Vector3.zero
+					targetPart.CFrame = CFrame.lookAt(stealthNav.holdPos, stealthNav.holdPos + lk)
+					targetPart.AssemblyLinearVelocity = Vector3.zero
+					targetPart.AssemblyAngularVelocity = Vector3.zero
 				end
-				targetPart.AssemblyAngularVelocity = Vector3.zero
 			end
 			if hm.PlatformStand then hm.PlatformStand = false end
 		end)
@@ -475,19 +483,20 @@ do
 		local rt = ch and ch:FindFirstChild("HumanoidRootPart")
 		local hm = ch and ch:FindFirstChildOfClass("Humanoid")
 		if not ch or not rt or not hm or hm.Health <= 0 then return false end
-		local forceDismount = type(opts) == "table" and opts.forceDismount == true
-		local mMdl, mBody = getMountedInfo(hm)
-		if forceDismount and hm.SeatPart then
+		local keepMounted = type(opts) == "table" and opts.keepMounted == true
+		local mMdl, mBody = nil, nil
+		if not keepMounted and hm.SeatPart then
 			stealthNav.busyDismounting = true
 			pcall(function() mountRemote:FireServer("Dismount") end)
 			hm.Sit = false
 			local tUn = os.clock()
-			while hm.SeatPart ~= nil and (os.clock() - tUn) < 0.35 do
+			while hm.SeatPart ~= nil and (os.clock() - tUn) < 0.4 do
 				hm.Sit = false
 				task.wait(0.03)
 			end
 			stealthNav.busyDismounting = false
-			mMdl, mBody = nil, nil
+		elseif keepMounted then
+			mMdl, mBody = getMountedInfo(hm)
 		end
 		stealthNav.mountModel = mMdl
 		stealthNav.mountBody = mBody
@@ -512,11 +521,13 @@ do
 		stealthNav.holdPos = nil
 		local myOp = expectedOp or stealthNav.opId
 		local _, mBody0 = getMountedInfo(hm)
-		local startDist = (targetPos - (mBody0 or rt).Position).Magnitude
-		local spd = speed or 185
-		local maxDur = math.max(1.2, (startDist / math.max(spd, 40)) * 2.5 + 1.0)
+		local startPos = (mBody0 or rt).Position
+		local startDist = (targetPos - startPos).Magnitude
+		local spd = speed or 150
+		local dur = math.max(0.04, startDist / math.max(spd, 40))
+		local maxDur = math.max(1.2, dur * 2.5 + 1.0)
 		local t0 = os.clock()
-		local lk = flatDir(lookVec or (targetPos - (mBody0 or rt).Position))
+		local lk = flatDir(lookVec or (targetPos - startPos))
 		while isAlive() and stealthNav.active and stealthNav.opId == myOp do
 			if cancelFn and cancelFn() then return false end
 			local curCh = LocalPlayer.Character
@@ -527,19 +538,38 @@ do
 			local activePart = mBody or curRt
 			ensureMovers(activePart)
 			if mBody then
+				-- Mounted: pure BodyVelocity + BodyGyro (never teleport Mount.Body.CFrame)
 				disableMountDrives(mBody)
-				if mMdl then applyNoclipTree(mMdl) end
-			end
-			local delta = targetPos - activePart.Position
-			local dist = delta.Magnitude
-			if dist <= 6 or (os.clock() - t0) >= maxDur then
+				local capSpd = spd
+				if mMdl then
+					applyNoclipTree(mMdl)
+					local mSprint = tonumber(mMdl:GetAttribute("SprintSpeed"))
+					if mSprint and mSprint > 40 then
+						capSpd = math.min(spd, mSprint * 0.94)
+					end
+				end
+				local delta = targetPos - activePart.Position
+				local dist = delta.Magnitude
+				if dist <= 6 or (os.clock() - t0) >= maxDur then
+					stealthNav.bv.Velocity = Vector3.zero
+					return true
+				end
+				local moveSpd = (dist < 18) and math.max(35, dist * 5) or capSpd
+				stealthNav.bv.Velocity = delta.Unit * moveSpd
+				stealthNav.bg.CFrame = CFrame.lookAlong(activePart.Position, lk)
+				activePart.AssemblyAngularVelocity = Vector3.zero
+			else
+				-- Dismounted: smooth CFrame lerp with zero BodyVelocity (avoids Humanoid WalkSpeed rubber-band)
+				local dDur = math.max(0.04, startDist / math.min(math.max(spd, 40), 165))
+				local a = math.clamp((os.clock() - t0) / dDur, 0, 1)
+				local p = startPos:Lerp(targetPos, a)
 				stealthNav.bv.Velocity = Vector3.zero
-				return true
+				stealthNav.bg.CFrame = CFrame.lookAlong(p, lk)
+				curRt.CFrame = CFrame.lookAt(p, p + lk)
+				curRt.AssemblyLinearVelocity = Vector3.zero
+				curRt.AssemblyAngularVelocity = Vector3.zero
+				if a >= 1 then return true end
 			end
-			local moveSpd = (dist < 18) and math.max(35, dist * 5) or spd
-			stealthNav.bv.Velocity = delta.Unit * moveSpd
-			stealthNav.bg.CFrame = CFrame.lookAlong(activePart.Position, lk)
-			activePart.AssemblyAngularVelocity = Vector3.zero
 			RunService.Heartbeat:Wait()
 		end
 		return false
@@ -4239,7 +4269,7 @@ do
 		smartFinish = true,
 		hideWaiting = true,
 		autoVote = true,
-		speed = 185,
+		speed = 150,
 		finishLeadSec = 7,
 		chaserSpeed = 95,
 		prevRivalDist = nil,
@@ -4254,6 +4284,7 @@ do
 		lastChar = nil,
 		stagingWaitSince = nil,
 		partCooldowns = {},
+		supplyCooldowns = {},
 		shopCooldown = 0,
 		busy = false,
 	}
@@ -4842,35 +4873,16 @@ do
 		local rMdl = getStageRaceModel(stg)
 		local supF = rMdl and rMdl:FindFirstChild("Supplies")
 		if supF then
+			local nowCd = os.clock()
 			for _, item in ipairs(supF:GetChildren()) do
 				local pp = item:FindFirstChildWhichIsA("ProximityPrompt", true)
-				if pp and pp.Enabled then
+				if pp and pp.Enabled and (not autoState.supplyCooldowns[pp] or nowCd >= autoState.supplyCooldowns[pp]) then
 					local p = getTargetPos(pp) or getTargetPos(item)
 					if p then
 						local d = (p - myPos).Magnitude
 						if d < bestDist then
 							bestDist = d
 							best = { pos = p, pp = pp, name = item.Name }
-						end
-					end
-				end
-			end
-		end
-		if not best then
-			local sbrMap = wsGame:FindFirstChild("Map") and wsGame.Map:FindFirstChild("SBRMap")
-			if sbrMap then
-				for _, chInst in ipairs(sbrMap:GetChildren()) do
-					if (chInst.Name == "SpawnedChest" or chInst.Name == "WesternChest") and chInst:GetAttribute("Opened") ~= true and chInst:GetAttribute("Claimed") ~= true then
-						local pp = chInst:FindFirstChild("Take", true) or chInst:FindFirstChildWhichIsA("ProximityPrompt", true)
-						if pp and pp.Enabled then
-							local p = getTargetPos(pp) or getTargetPos(chInst)
-							if p then
-								local d = (p - myPos).Magnitude
-								if d < bestDist then
-									bestDist = d
-									best = { pos = p, pp = pp, name = chInst.Name }
-								end
-							end
 						end
 					end
 				end
@@ -5052,6 +5064,7 @@ do
 			autoState.chaserSpeed = 95
 			stealthNav.holdPos = nil
 			table.clear(autoState.partCooldowns)
+			table.clear(autoState.supplyCooldowns)
 		end
 
 		tryVoteIfNeeded()
@@ -5096,9 +5109,11 @@ do
 				if autoState.autoSurvive and (hunger < 85 or thirst < 85) then
 					local sup = findNearbyFoodWaterSource(myPos, thirst < 85, hunger < 85)
 					if sup then
+						autoState.supplyCooldowns[sup.pp] = os.clock() + 18
 						autoState.statusText = "Grabbing " .. tostring(sup.name)
 						updateAutoplayUI()
-						local under = sup.pos - Vector3.new(0, 5.5, 0)
+						local yOff = math.min(5.0, math.max(3.2, (sup.pp.MaxActivationDistance or 8) - 2.5))
+						local under = sup.pos - Vector3.new(0, yOff, 0)
 						if stealthNav.tweenUnderground(under, { depth = 13, speed = autoState.speed, cancelFn = shouldCancelAuto }) then
 							stealthNav.setHold(under)
 							task.wait(0.15)
@@ -5147,9 +5162,11 @@ do
 				if not consumeBestFromBag() then
 					local sup = findNearbyFoodWaterSource(myPos, thirst <= hunger, hunger < thirst)
 					if sup then
+						autoState.supplyCooldowns[sup.pp] = os.clock() + 18
 						autoState.statusText = "Foraging " .. tostring(sup.name)
 						updateAutoplayUI()
-						local under = sup.pos - Vector3.new(0, 5.5, 0)
+						local yOff = math.min(5.0, math.max(3.2, (sup.pp.MaxActivationDistance or 8) - 2.5))
+						local under = sup.pos - Vector3.new(0, yOff, 0)
 						if stealthNav.tweenUnderground(under, { depth = 13, speed = autoState.speed, cancelFn = shouldCancelAuto }) then
 							stealthNav.setHold(under)
 							task.wait(0.15)
@@ -5382,7 +5399,7 @@ do
 		autoState.autoVote = v
 	end)
 
-	makeSlider(tabAuto.body, "Autoplay Speed", 80, 210, 185, 5, 13, function(v)
+	makeSlider(tabAuto.body, "Autoplay Speed", 80, 210, 150, 5, 13, function(v)
 		autoState.speed = v
 	end)
 
@@ -7106,6 +7123,7 @@ end
 
 if cfgStore then cfgStore.applyLoaded() end
 selectTab(tabCorpse)
+
 		end)()
 	else
 		if type(_G.StandOutSBR_Cleanup) == "function" then
@@ -7138,7 +7156,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v102"
+_G.StandOut_Version = "v122"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -12412,11 +12430,11 @@ local autoCollectState = {
 -- Unified Auto-Farm Priority Coordinator (Bosses / AutoCollect / Eliminations)
 --=====================================================================
 ;(function()
-	local DEFAULT_ORDER = { "Raids", "Bosses", "AutoCollect", "Eliminations" }
-	local VALID_KEYS = { Raids = true, Bosses = true, AutoCollect = true, Eliminations = true }
+	local DEFAULT_ORDER = { "Raids", "Storyline", "Bosses", "AutoCollect", "Eliminations" }
+	local VALID_KEYS = { Raids = true, Storyline = true, Bosses = true, AutoCollect = true, Eliminations = true }
 
 	local coordinator = {
-		order        = { "Raids", "Bosses", "AutoCollect", "Eliminations" },
+		order        = { "Raids", "Storyline", "Bosses", "AutoCollect", "Eliminations" },
 		handlers     = {},
 		currentOwner = nil,
 		lastResolve  = 0,
@@ -14227,6 +14245,7 @@ tabs = {
 	{ name = "Bosses", isBosses = true, isAutoFarm = true, isCustom = true, group = "Farming", },
 	{ name = "Eliminations", isElims = true, isAutoFarm = true, isCustom = true, group = "Farming", },
 	{ name = "Raids", isRaids = true, isCustom = true, group = "Farming", },
+	{ name = "Storyline", isStoryline = true, isCustom = true, group = "Farming", },
 	{ name = "Miscellaneous", isMisc = true, isCustom = true, group = "System", },
 	{ name = "Notifications", isNotifications = true, isCustom = true, group = "System", },
 	{ name = "Configs", isConfigs = true, isCustom = true, group = "System", },
@@ -17967,6 +17986,8 @@ end)()
 local elimState = {
 	running = false,
 	autoStart = true,
+	npcOnly = true,
+	lastCancelAt = 0,
 	autoLight = true,
 	autoHeavy = true,
 	m1BeforeMove = 3,
@@ -18636,19 +18657,32 @@ local function applyCharacterLatchCFrame(st, char, hrp, tCF)
 	if hrp.Anchored and not autoCollectState.busyBarge then
 		hrp.Anchored = false
 	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.AutoRotate = false
+	end
 	hrp.AssemblyLinearVelocity = Vector3.zero
 	hrp.AssemblyAngularVelocity = Vector3.zero
+
+	local tPos = tCF.Position
+	if st.smoothTargetPos and (st.smoothTargetPos - tPos).Magnitude < 12 then
+		st.smoothTargetPos = st.smoothTargetPos:Lerp(tPos, 0.22)
+	else
+		st.smoothTargetPos = tPos
+	end
+	local sPos = st.smoothTargetPos
+	local stableUp = Vector3.new(0, 0, -1)
 
 	if mode == "Above (Face Down)" then
 		setCharacterNoclipState(st, char, true)
 		st.usedNoclipLatch = true
-		local abovePos = Vector3.new(tCF.Position.X, tCF.Position.Y + offset, tCF.Position.Z)
-		hrp.CFrame = CFrame.lookAt(abovePos, tCF.Position, flatLook)
+		local abovePos = Vector3.new(sPos.X, sPos.Y + offset, sPos.Z)
+		hrp.CFrame = CFrame.lookAt(abovePos, sPos, stableUp)
 	elseif mode == "Below (Face Up)" then
 		setCharacterNoclipState(st, char, true)
 		st.usedNoclipLatch = true
-		local belowPos = Vector3.new(tCF.Position.X, tCF.Position.Y - offset, tCF.Position.Z)
-		hrp.CFrame = CFrame.lookAt(belowPos, tCF.Position, flatLook)
+		local belowPos = Vector3.new(sPos.X, sPos.Y - offset, sPos.Z)
+		hrp.CFrame = CFrame.lookAt(belowPos, sPos, stableUp)
 	else
 		if st.usedNoclipLatch then
 			setCharacterNoclipState(st, char, false)
@@ -18683,6 +18717,7 @@ local function releaseCharacterLockState(st)
 		table.clear(st.noclipModified)
 	end
 	st.usedNoclipLatch = false
+	st.smoothTargetPos = nil
 	st.m1ComboCount = 0
 	if hum then
 		hum.AutoRotate = true
@@ -18819,6 +18854,15 @@ local function setElimCharacterNoclip(char, enabled)
 	setCharacterNoclipState(elimState, char, enabled)
 end
 
+local function isElimTargetPlayer(b)
+	if type(b) ~= "table" then return false end
+	if b.IsNPC == true then return false end
+	if type(b.UserId) == "number" and b.UserId > 0 then return true end
+	if type(b.Username) == "string" and b.Username ~= "" and Players:FindFirstChild(b.Username) then return true end
+	if type(b.CharacterName) == "string" and b.CharacterName ~= "" and Players:FindFirstChild(b.CharacterName) then return true end
+	return false
+end
+
 local function releaseElimCharacterLock()
 	releaseCharacterLockState(elimState)
 end
@@ -18855,6 +18899,17 @@ end
 elimState.setRunning = setElimRunning
 appMod.isEliminationsRunning = function() return elimState.running == true end
 appMod.stopEliminations = function() setElimRunning(false) end
+appMod.copyElimCombatConfigTo = function(dst)
+	if type(dst) ~= "table" then return end
+	dst.autoLight     = elimUi.autoLight and elimUi.autoLight.getState() or elimState.autoLight
+	dst.autoHeavy     = elimUi.autoHeavy and elimUi.autoHeavy.getState() or elimState.autoHeavy
+	dst.m1BeforeMove  = elimUi.m1CountSlider and elimUi.m1CountSlider.getValue() or elimState.m1BeforeMove
+	dst.latchMode     = elimUi.latchModeDrop and elimUi.latchModeDrop.getValue() or elimState.latchMode
+	dst.latchDistance = elimUi.latchOffset and elimUi.latchOffset.getValue() or elimState.latchDistance
+	dst.selectedSkills = elimUi.skillsDrop and elimUi.skillsDrop.getValue() or elimState.selectedSkills
+	dst.heldSkills     = elimUi.holdSkillsDrop and elimUi.holdSkillsDrop.getValue() or elimState.heldSkills
+	dst.selectedEX     = elimUi.exMovesDrop and elimUi.exMovesDrop.getValue() or elimState.selectedEX
+end
 
 local function hasEliminationWork()
 	if not elimState.running then return false end
@@ -18918,6 +18973,7 @@ RunService.Heartbeat:Connect(function()
 
 	local b = elimState.bounty
 	if not b or b.State ~= "Active" or b.Respawning then return end
+	if elimState.npcOnly and isElimTargetPlayer(b) then return end
 
 	local char = LocalPlayer.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -19008,6 +19064,16 @@ task.spawn(function()
 		if b.Respawning then
 			releaseElimCharacterLock()
 			setElimStatus("Status: Target respawning...", C_WARN)
+			continue
+		end
+
+		if elimState.npcOnly and isElimTargetPlayer(b) then
+			releaseElimCharacterLock()
+			setElimStatus("Status: Skipping player target (NPCs only)...", C_WARN)
+			if pb and (now - (elimState.lastCancelAt or 0)) >= 1.2 then
+				elimState.lastCancelAt = now
+				pcall(function() pb.FireServer(pb, "Cancel") end)
+			end
 			continue
 		end
 
@@ -21679,6 +21745,1449 @@ end)()
 end)()
 
 --=====================================================================
+-- Auto Storyline Completion (Part 9 Story Chain • One-Time Quests)
+--=====================================================================
+;(function()
+	local HttpService = game:GetService("HttpService")
+	local storyState = {
+		running = false,
+		autoDialogue = true,
+		autoHuber = true,
+		autoCombat = true,
+		autoLight = true,
+		autoHeavy = true,
+		m1BeforeMove = 3,
+		m1ComboCount = 0,
+		selectedSkills = {},
+		heldSkills = {},
+		selectedEX = {},
+		latchMode = "Below (Face Up)",
+		latchDistance = 5.7,
+		usedNoclipLatch = false,
+		lastTargetY = nil,
+		noclipModified = {},
+		lastLightAt = 0,
+		lastHeavyAt = 0,
+		lastSkillAt = 0,
+		lastSummonAt = 0,
+		attackBusyUntil = 0,
+		swingIter = 1,
+		skillLocalCd = {},
+		statusText = "Status: Idle",
+		statusColor = C_SUB,
+		lastActionAt = 0,
+		lastDialogueAt = 0,
+		lastHuberAt = 0,
+		huberRide = nil,
+		huberConn = nil,
+		promptCooldowns = {},
+		lastStepId = nil,
+		startedElimForStory = false,
+		tab = nil,
+	}
+
+	local storyUi = {
+		startBtn = nil,
+		statusLbl = nil,
+		questLbl = nil,
+		objLbl = nil,
+		listScroll = nil,
+		rows = {},
+		autoDialogue = nil,
+		autoHuber = nil,
+		autoCombat = nil,
+		autoHeavy = nil,
+	}
+
+	local function getQuestsModule()
+		local mods = ReplicatedStorage:FindFirstChild("Modules")
+		local qm = mods and mods:FindFirstChild("Quests")
+		if not qm then return nil end
+		local ok, res = pcall(require, qm)
+		return (ok and type(res) == "table") and res or nil
+	end
+
+	local function getQuestLocationsModule()
+		local mods = ReplicatedStorage:FindFirstChild("Modules")
+		local ql = mods and mods:FindFirstChild("QuestLocations")
+		if not ql then return nil end
+		local ok, res = pcall(require, ql)
+		return (ok and type(res) == "table") and res or nil
+	end
+
+	local function parseCompletedSet(raw)
+		local set = {}
+		if type(raw) ~= "string" then return set end
+		for tok in raw:gmatch("[^,]+") do
+			local clean = tok:gsub("^%s+", ""):gsub("%s+$", "")
+			if clean ~= "" then set[clean] = true end
+		end
+		return set
+	end
+
+	local function getStoryProgressSnapshot()
+		local qMod = getQuestsModule()
+		local chain = (qMod and type(qMod.Part9StoryChain) == "table") and qMod.Part9StoryChain or {}
+		local data = LocalPlayer:FindFirstChild("Data")
+		local stats = data and data:FindFirstChild("Stats")
+		local activeVal = stats and stats:FindFirstChild("ActiveQuest")
+		local trackedVal = stats and stats:FindFirstChild("TrackedQuest")
+		local compVal = stats and stats:FindFirstChild("CompletedQuests")
+		local objVal = stats and stats:FindFirstChild("QuestObjectives")
+		local activeRaw = activeVal and tostring(activeVal.Value or "") or ""
+		local trackedId = trackedVal and tostring(trackedVal.Value or "") or ""
+		local activeSet = parseCompletedSet(activeRaw)
+		local completedSet = parseCompletedSet(compVal and compVal.Value or "")
+		local objectives = {}
+		if objVal and type(objVal.Value) == "string" and objVal.Value ~= "" then
+			local okJ, dec = pcall(function() return HttpService:JSONDecode(objVal.Value) end)
+			if okJ and type(dec) == "table" then
+				objectives = dec[1] or dec
+			end
+		end
+
+		local doneCount = 0
+		local activeIdx = nil
+		local activeStoryId = nil
+		for i, qid in ipairs(chain) do
+			if completedSet[qid] then
+				doneCount += 1
+			elseif activeSet[qid] then
+				if not activeStoryId then
+					activeStoryId = qid
+					activeIdx = i
+				end
+			elseif not activeIdx and trackedId == qid then
+				activeIdx = i
+			end
+		end
+		local finalId = chain[#chain]
+		local allDone = (#chain > 0) and (doneCount >= #chain or (finalId and completedSet[finalId] == true))
+		local currentId = activeStoryId
+			or (trackedId ~= "" and qMod and qMod.Quests and qMod.Quests[trackedId] and trackedId)
+			or nil
+		return {
+			qMod = qMod,
+			chain = chain,
+			total = #chain,
+			doneCount = doneCount,
+			activeIdx = activeIdx,
+			currentId = currentId,
+			questDef = currentId and qMod and qMod.Quests and qMod.Quests[currentId] or nil,
+			completedSet = completedSet,
+			objectives = type(objectives) == "table" and objectives or {},
+			allDone = allDone,
+		}
+	end
+
+	local function setStoryStatus(text, col)
+		storyState.statusText = tostring(text or "Status: Idle")
+		storyState.statusColor = col or C_SUB
+		if storyUi.statusLbl then
+			storyUi.statusLbl.Text = storyState.statusText
+			storyUi.statusLbl.TextColor3 = storyState.statusColor
+		end
+	end
+
+	local function refreshStoryUI()
+		local snap = getStoryProgressSnapshot()
+		if storyUi.questLbl then
+			if snap.allDone then
+				storyUi.questLbl.Text = string.format("Storyline Complete (%d/%d • One-Time)", snap.total, snap.total)
+				storyUi.questLbl.TextColor3 = C_OK
+			elseif snap.currentId and snap.questDef then
+				local idxStr = snap.activeIdx and (tostring(snap.activeIdx) .. "/" .. tostring(snap.total)) or ("?/" .. tostring(snap.total))
+				storyUi.questLbl.Text = string.format("Step %s: %s", idxStr, tostring(snap.questDef.Title or snap.currentId))
+				storyUi.questLbl.TextColor3 = C_TEXT
+			else
+				storyUi.questLbl.Text = string.format("Progress: %d/%d Story Quests", snap.doneCount, snap.total)
+				storyUi.questLbl.TextColor3 = C_SUB
+			end
+		end
+		if storyUi.objLbl then
+			if snap.allDone then
+				storyUi.objLbl.Text = "All Part 9 storyline quests have already been completed."
+			elseif snap.questDef and type(snap.questDef.Objectives) == "table" then
+				local parts = {}
+				for objKey, req in pairs(snap.questDef.Objectives) do
+					local cur = tonumber(snap.objectives[objKey]) or 0
+					table.insert(parts, string.format("%s: %d/%s", tostring(objKey), cur, tostring(req)))
+				end
+				storyUi.objLbl.Text = (#parts > 0) and table.concat(parts, " | ") or tostring(snap.questDef.Description or "")
+			else
+				storyUi.objLbl.Text = "Waiting for active storyline quest..."
+			end
+		end
+		if storyUi.listScroll and storyUi.listScroll.Visible then
+			for i, qid in ipairs(snap.chain) do
+				local row = storyUi.rows[i]
+				if row then
+					local qDef = snap.qMod and snap.qMod.Quests and snap.qMod.Quests[qid]
+					local title = qDef and qDef.Title or qid
+					local isDone = snap.completedSet[qid] == true
+					local isCur = (snap.currentId == qid)
+					row.Text = string.format("%s %d. %s", isDone and "[Done]" or (isCur and "[Active]" or "[ ]"), i, tostring(title))
+					row.TextColor3 = isDone and C_OK or (isCur and C_ACCENT_SOFT or C_SUB)
+				end
+			end
+		end
+	end
+
+	local function firePromptObj(pp)
+		if not pp or not pp.Parent then return false end
+		if pp:GetAttribute("StoryServerDialogue") then
+			local rems = ReplicatedStorage:FindFirstChild("Remotes")
+			local qr = rems and rems:FindFirstChild("Quest")
+			if qr then
+				pcall(function() qr:FireServer("StoryDialogue", pp) end)
+				return true
+			end
+		end
+		if type(fireproximityprompt) == "function" then
+			local ok = pcall(fireproximityprompt, pp)
+			if ok then return true end
+		end
+		pcall(function()
+			pp.HoldDuration = 0
+			pp:InputHoldBegin()
+			task.wait(0.08)
+			pp:InputHoldEnd()
+		end)
+		return true
+	end
+
+	local function handleActiveDialogue()
+		if not storyState.autoDialogue then return false end
+		local pg = LocalPlayer:FindFirstChild("PlayerGui")
+		local dlg = pg and pg:FindFirstChild("Dialogue")
+		if not dlg or not dlg.Enabled then return false end
+		if (os.clock() - storyState.lastDialogueAt) < 0.25 then return true end
+		storyState.lastDialogueAt = os.clock()
+
+		local holder = dlg:FindFirstChild("Holder")
+		local choices = holder and holder:FindFirstChild("Choices")
+		if choices then
+			local btns = {}
+			for _, child in ipairs(choices:GetChildren()) do
+				if child:IsA("ImageButton") or child:IsA("TextButton") then
+					if child.Visible then
+						local txt = ""
+						if child:IsA("TextButton") then txt = child.Text end
+						for _, d in ipairs(child:GetDescendants()) do
+							if d:IsA("TextLabel") and d.Text ~= "" then
+								txt = d.Text
+								break
+							end
+						end
+						table.insert(btns, { btn = child, text = string.lower(txt), order = child.LayoutOrder })
+					end
+				end
+			end
+			if #btns > 0 then
+				table.sort(btns, function(a, b) return a.order < b.order end)
+				local declineWords = { "never mind", "later", "cancel", "leave", "bye", "close", "not now", "no thanks", "decline" }
+				local preferWords = { "we didnt steal", "yes", "sure", "ready", "deal", "okay", "ok", "let's", "continue", "accept", "deliver", "present", "confirm", "talk", "ask", "rohan", "watch", "deeds", "howler", "meryl", "jodio", "usagi", "check", "approve", "go" }
+				local picked = nil
+				for _, item in ipairs(btns) do
+					local isDecline = false
+					for _, dw in ipairs(declineWords) do
+						if item.text:find(dw, 1, true) then isDecline = true break end
+					end
+					if not isDecline then
+						for _, pw in ipairs(preferWords) do
+							if item.text:find(pw, 1, true) then
+								picked = item.btn
+								break
+							end
+						end
+					end
+					if picked then break end
+				end
+				if not picked then
+					for _, item in ipairs(btns) do
+						local isDecline = false
+						for _, dw in ipairs(declineWords) do
+							if item.text:find(dw, 1, true) then isDecline = true break end
+						end
+						if not isDecline then
+							picked = item.btn
+							break
+						end
+					end
+				end
+				if not picked then picked = btns[1].btn end
+				if picked then
+					if type(firesignal) == "function" then
+						pcall(firesignal, picked.Activated)
+						pcall(firesignal, picked.MouseButton1Click)
+					end
+					return true
+				end
+			end
+		end
+		return true
+	end
+
+	local function getModelPos(inst)
+		if not inst then return nil end
+		if inst:IsA("Attachment") then return inst.WorldPosition end
+		if inst:IsA("BasePart") then return inst.Position end
+		if inst:IsA("Model") then
+			local hrp = inst:FindFirstChild("HumanoidRootPart")
+			if hrp and hrp:IsA("BasePart") then return hrp.Position end
+			if inst.PrimaryPart then return inst.PrimaryPart.Position end
+			local bp = inst:FindFirstChildWhichIsA("BasePart", true)
+			if bp then return bp.Position end
+		end
+		return nil
+	end
+
+	local function findNearestPromptNear(pos, maxDist, activeObjKey)
+		if not pos then return nil end
+		local wsGame = workspace:FindFirstChild("Game")
+		if not wsGame then return nil end
+		local nowClk = os.clock()
+		local wantTalk = (type(activeObjKey) == "string" and activeObjKey:sub(1, 7) == "Talked_")
+		local wantSeat = (type(activeObjKey) == "string" and activeObjKey:find("Seat", 1, true) ~= nil)
+		local best, bestScore = nil, -1e9
+		for _, folderName in ipairs({ "Effects", "QuestInteractables", "NPCs", "StoryActors", "StoryLocations", "Gardening", "Map" }) do
+			local f = wsGame:FindFirstChild(folderName)
+			if f then
+				for _, d in ipairs(f:GetDescendants()) do
+					if d:IsA("ProximityPrompt") and d.Enabled then
+						local cd = storyState.promptCooldowns[d]
+						if not cd or nowClk >= cd then
+							local isSeat = (d.Name == "SeatSit" or string.lower(d.ActionText) == "sit")
+							if not (isSeat and not wantSeat) then
+								local p = getModelPos(d.Parent)
+								if p then
+									local dist = (p - pos).Magnitude
+									if dist < (maxDist or 32) then
+										local isTalk = (d:GetAttribute("StoryServerDialogue") == true or string.lower(d.ActionText) == "talk")
+										local score = -dist
+										if wantTalk and isTalk then score += 100 end
+										if wantTalk and d:GetAttribute("StoryServerDialogue") == true then score += 50 end
+										if wantSeat and isSeat then score += 100 end
+										if folderName == "Effects" then score += 25 end
+										if score > bestScore then
+											bestScore = score
+											best = d
+										end
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		return best
+	end
+
+	local function findStoryEnemyByObjective(objKey)
+		local wsGame = workspace:FindFirstChild("Game")
+		if not wsGame then return nil end
+		local targetName = tostring(objKey or ""):gsub("^Defeat%s+", "")
+		local hints = {}
+		if targetName ~= "" and targetName ~= objKey then
+			table.insert(hints, string.lower(targetName))
+		elseif objKey == "Howler_NingboDefeated" then
+			table.insert(hints, "ningbo")
+			table.insert(hints, "laem chabang")
+		elseif objKey == "KeyWest_Finish" then
+			table.insert(hints, "key west")
+		end
+		if #hints == 0 then return nil end
+		for _, folderName in ipairs({ "Players", "NPCs", "StoryActors" }) do
+			local f = wsGame:FindFirstChild(folderName)
+			if f then
+				for _, m in ipairs(f:GetChildren()) do
+					if m:IsA("Model") and m ~= LocalPlayer.Character and not Players:GetPlayerFromCharacter(m) then
+						local ln = string.lower(m.Name)
+						for _, h in ipairs(hints) do
+							if ln:find(h, 1, true) then
+								local hrp, hum = appMod.combat.isModelAlive(m)
+								if hrp and hum then return m end
+							end
+						end
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	local function resolveStoryTargetPos(snap)
+		local trkPos = LocalPlayer:GetAttribute("VisibleQuestTrackerPosition")
+		if typeof(trkPos) == "Vector3" and trkPos.Magnitude > 1 then
+			return trkPos
+		end
+		local qid = snap.currentId
+		local qMod = snap.qMod
+		local qlMod = getQuestLocationsModule()
+		if qid and qMod and type(qMod.TrackerLocations) == "table" and qMod.TrackerLocations[qid] and qlMod and type(qlMod.Get) == "function" then
+			local okL, p = pcall(qlMod.Get, qMod.TrackerLocations[qid])
+			if okL and typeof(p) == "Vector3" and p.Magnitude > 1 then
+				return p
+			end
+		end
+		return nil
+	end
+
+	local function ensureHuberListener()
+		if storyState.huberConn then return end
+		local rems = ReplicatedStorage:FindFirstChild("Remotes")
+		local huberRem = rems and rems:FindFirstChild("Huber")
+		if not huberRem then return end
+		storyState.huberConn = huberRem.OnClientEvent:Connect(function(evt, payload)
+			if not isInstanceAlive() then
+				if storyState.huberConn then
+					pcall(function() storyState.huberConn:Disconnect() end)
+					storyState.huberConn = nil
+				end
+				return
+			end
+			if evt == "Ride" and type(payload) == "table" then
+				storyState.huberRide = payload
+			elseif evt == "Ended" and type(payload) == "table" then
+				if not storyState.huberRide or storyState.huberRide.Id == payload.Id then
+					storyState.huberRide = nil
+				end
+			elseif evt == "Open" and type(payload) == "table" and type(payload.Ride) == "table" then
+				storyState.huberRide = payload.Ride
+			end
+		end)
+	end
+
+	local function handleHuberStep()
+		if not storyState.autoHuber then return false end
+		ensureHuberListener()
+		local rems = ReplicatedStorage:FindFirstChild("Remotes")
+		local huberRem = rems and rems:FindFirstChild("Huber")
+		if not huberRem then return false end
+
+		local ride = storyState.huberRide
+		local ch = LocalPlayer.Character
+		local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+
+		if not ride then
+			if (os.clock() - storyState.lastHuberAt) < 2.2 then return true end
+			storyState.lastHuberAt = os.clock()
+			pcall(function() huberRem:FireServer("Call") end)
+			setStoryStatus("Status: Calling Huber...", C_OK)
+			return true
+		end
+
+		local st = tostring(ride.State or "")
+		local pickupPos = nil
+		if typeof(ride.Pickup) == "CFrame" then
+			pickupPos = ride.Pickup.Position
+		elseif typeof(ride.Pickup) == "Vector3" then
+			pickupPos = ride.Pickup
+		end
+
+		if st == "Approaching" then
+			if pickupPos and hrp and (hrp.Position - pickupPos).Magnitude > 14 then
+				teleportToPosition(pickupPos)
+			end
+			setStoryStatus("Status: Waiting for Huber to arrive...", C_OK)
+			return true
+		elseif st == "AwaitingBoard" then
+			if (os.clock() - storyState.lastHuberAt) < 0.75 then return true end
+			storyState.lastHuberAt = os.clock()
+			local wsGame = workspace:FindFirstChild("Game")
+			local activeRides = wsGame and wsGame:FindFirstChild("Huber") and wsGame.Huber:FindFirstChild("ActiveRides")
+			local boardPp = nil
+			if activeRides then
+				for _, d in ipairs(activeRides:GetDescendants()) do
+					if d:IsA("ProximityPrompt") and d.Name == "HuberBoard" and d.Enabled then
+						boardPp = d
+						break
+					end
+				end
+			end
+			if boardPp then
+				local bp = getModelPos(boardPp.Parent)
+				if bp and hrp and (hrp.Position - bp).Magnitude > 10 then
+					teleportToPosition(bp)
+					task.wait(0.15)
+				end
+				firePromptObj(boardPp)
+			elseif pickupPos and hrp and (hrp.Position - pickupPos).Magnitude > 10 then
+				teleportToPosition(pickupPos)
+				task.wait(0.15)
+			end
+			pcall(function() huberRem:FireServer("Board", { Id = ride.Id }) end)
+			setStoryStatus("Status: Boarding Huber...", C_OK)
+			return true
+		elseif st == "ChoosingDestination" then
+			if (os.clock() - storyState.lastHuberAt) < 0.75 then return true end
+			storyState.lastHuberAt = os.clock()
+			pcall(function() huberRem:FireServer("Choose", { Id = ride.Id, Stop = "RohanTrail" }) end)
+			setStoryStatus("Status: Selecting Rohan's Villa Trail...", C_OK)
+			return true
+		else
+			setStoryStatus("Status: Riding Huber (" .. st .. ")...", C_OK)
+			return true
+		end
+	end
+
+	local function ensureGardenHooks(gardenRem)
+		if not storyState.gardenHookInstalled and type(hookmetamethod) == "function" then
+			storyState.gardenHookInstalled = true
+			local oldNamecall
+			oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+				local method = getnamecallmethod and getnamecallmethod()
+				if storyState.autoGardenPouring and self == gardenRem and method == "FireServer" then
+					local a1, a2 = ...
+					if a1 == "GrowingInput" and type(a2) == "table" and a2.Action == "PourCancel" then
+						return nil
+					end
+				end
+				return oldNamecall(self, ...)
+			end)
+		end
+		if not storyState.gardenConn and gardenRem then
+			storyState.gardenConn = gardenRem.OnClientEvent:Connect(function(ev, payload)
+				if ev == "ShopOpened" and type(payload) == "table" then
+					storyState.gardenShopToken = payload.Token
+					storyState.gardenShopRot = payload.Snapshot and payload.Snapshot.Rotation
+				elseif (ev == "GrowingStart" or ev == "GrowingUpdate") and type(payload) == "table" then
+					storyState.gardenSession = storyState.gardenSession or {}
+					if payload.Token ~= nil then storyState.gardenSession.Token = payload.Token end
+					if payload.Kind ~= nil then storyState.gardenSession.Kind = payload.Kind end
+					if payload.Phase ~= nil then storyState.gardenSession.Phase = payload.Phase end
+					if payload.Version ~= nil then storyState.gardenSession.Version = payload.Version end
+					if payload.Count ~= nil then storyState.gardenSession.Count = payload.Count end
+				elseif ev == "GrowingComplete" or ev == "GrowingClose" then
+					storyState.gardenSession = nil
+				end
+			end)
+		end
+	end
+
+	local function getInventoryList()
+		local data = LocalPlayer:FindFirstChild("Data")
+		local stats = data and data:FindFirstChild("Stats")
+		local invVal = stats and stats:FindFirstChild("Inventory")
+		if invVal and type(invVal.Value) == "string" and invVal.Value ~= "" then
+			local ok, decoded = pcall(function() return HttpService:JSONDecode(invVal.Value) end)
+			if ok and type(decoded) == "table" then return decoded end
+		end
+		return {}
+	end
+
+	local function findInvItem(name)
+		for _, it in ipairs(getInventoryList()) do
+			if type(it) == "table" and it.Name == name and (tonumber(it.Amount) or 1) > 0 then
+				return it
+			end
+		end
+		return nil
+	end
+
+	local function buyGardenSupplies(gardenRem, needPot, needDirt)
+		if not needPot and not needDirt then return true end
+		local wsGame = workspace:FindFirstChild("Game")
+		local npcs = wsGame and wsGame:FindFirstChild("NPCs")
+		local bigChop = npcs and npcs:FindFirstChild("Big Chop")
+		if not bigChop then return false end
+
+		local bcPos = getModelPos(bigChop)
+		local ch = LocalPlayer.Character
+		local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+		if bcPos and hrp and (hrp.Position - bcPos).Magnitude > 14 then
+			teleportToPosition(bcPos + Vector3.new(0, 3, 4))
+			task.wait(0.25)
+		end
+
+		storyState.gardenShopToken = nil
+		storyState.gardenShopRot = nil
+		setStoryStatus("Status: Opening Big Chop's garden shop...", C_OK)
+		pcall(function()
+			gardenRem:FireServer("ShopOpen", { RequestId = "story_open_" .. tostring(math.floor(os.clock() * 10)), Anchor = bigChop })
+		end)
+		local deadline = os.clock() + 2.5
+		while not storyState.gardenShopToken and os.clock() < deadline do
+			task.wait(0.1)
+		end
+		local tok = storyState.gardenShopToken
+		local rot = storyState.gardenShopRot
+		if not tok then return false end
+
+		local reqIdx = 0
+		local function doBuy(id, label)
+			reqIdx += 1
+			task.wait(1.15)
+			setStoryStatus("Status: Buying " .. label .. "...", C_OK)
+			pcall(function()
+				gardenRem:FireServer("ShopBuy", {
+					Token = tok,
+					RequestId = tok .. ":" .. tostring(reqIdx),
+					Id = id,
+					Rotation = rot,
+					Amount = 1,
+					Action = "ShopBuy",
+				})
+			end)
+		end
+		if needPot then doBuy("supply:pot", "Garden Pot") end
+		if needDirt then doBuy("supply:dirt", "Dirt Bag") end
+		task.wait(0.35)
+		pcall(function()
+			gardenRem:FireServer("ShopClose", { Token = tok, RequestId = tok .. ":close" })
+		end)
+		return true
+	end
+
+	local function handleGardenStoryStep()
+		if (os.clock() - (storyState.lastGardenAt or 0)) < 0.75 then return true end
+		storyState.lastGardenAt = os.clock()
+
+		local rems = ReplicatedStorage:FindFirstChild("Remotes")
+		local gardenRem = rems and rems:FindFirstChild("Gardening")
+		local itemRem = rems and rems:FindFirstChild("Item")
+		if not gardenRem then return false end
+		ensureGardenHooks(gardenRem)
+
+		local wsGame = workspace:FindFirstChild("Game")
+		local gardenFolder = wsGame and wsGame:FindFirstChild("Gardening")
+		local potsFolder = gardenFolder and gardenFolder:FindFirstChild("Pots")
+		local myPot = nil
+		if potsFolder then
+			for _, p in ipairs(potsFolder:GetChildren()) do
+				if p:GetAttribute("OwnerUserId") == LocalPlayer.UserId then
+					myPot = p
+					break
+				end
+			end
+		end
+
+		local ch = LocalPlayer.Character
+		local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+		if not hrp then return true end
+
+		if not myPot then
+			local potItem = findInvItem("Garden Pot")
+			local dirtItem = findInvItem("Dirt Bag")
+			if not potItem or not dirtItem then
+				buyGardenSupplies(gardenRem, not potItem, not dirtItem)
+				return true
+			end
+
+			if itemRem and potItem.ID then
+				pcall(function() itemRem:FireServer("Use", "Garden Pot", potItem.ID) end)
+				task.wait(0.25)
+			end
+
+			local freeSpot, placePp = nil, nil
+			if gardenFolder then
+				for _, d in ipairs(gardenFolder:GetChildren()) do
+					if d.Name == "GardenSpot" and not d:GetAttribute("Occupied") and not d:GetAttribute("PotId") then
+						local pp = d:FindFirstChild("GardenPlace", true)
+						if pp and pp:IsA("ProximityPrompt") and pp.Enabled then
+							freeSpot = d
+							placePp = pp
+							break
+						end
+					end
+				end
+			end
+			if freeSpot and placePp then
+				local spPos = getModelPos(freeSpot)
+				if spPos and (hrp.Position - spPos).Magnitude > 10 then
+					teleportToPosition(spPos + Vector3.new(0, 3, 2))
+					task.wait(0.25)
+				end
+				setStoryStatus("Status: Placing Garden Pot...", C_OK)
+				firePromptObj(placePp)
+			else
+				setStoryStatus("Status: Looking for free Garden Spot...", C_WARN)
+			end
+			return true
+		end
+
+		local potPos = getModelPos(myPot)
+		if potPos and (hrp.Position - potPos).Magnitude > 10 then
+			teleportToPosition(potPos + Vector3.new(0, 3, 3))
+			task.wait(0.25)
+		end
+
+		local stage = tostring(myPot:GetAttribute("Stage") or "Empty")
+		local hasDirt = myPot:GetAttribute("HasDirt") == true
+		local remSec = tonumber(myPot:GetAttribute("GrowthRemaining")) or 0
+		local tok = myPot:GetAttribute("GrowingToken") or (storyState.gardenSession and storyState.gardenSession.Token)
+
+		if stage == "Growing" then
+			setStoryStatus(string.format("Status: Growing crop (%ds remaining)...", math.max(0, math.ceil(remSec))), C_OK)
+			return true
+		end
+
+		if stage == "Empty" and not hasDirt and not findInvItem("Dirt Bag") then
+			buyGardenSupplies(gardenRem, false, true)
+			return true
+		end
+
+		if not tok then
+			local workPp = myPot:FindFirstChild("GardenWork", true)
+			if workPp and workPp:IsA("ProximityPrompt") and workPp.Enabled then
+				setStoryStatus("Status: Interacting with Garden Pot...", C_OK)
+				firePromptObj(workPp)
+				task.wait(0.5)
+				tok = myPot:GetAttribute("GrowingToken") or (storyState.gardenSession and storyState.gardenSession.Token)
+			end
+		end
+		if not tok then return true end
+
+		local sess = storyState.gardenSession or {}
+		local ver = tonumber(sess.Version) or 0
+
+		if stage == "Ready" then
+			setStoryStatus("Status: Harvesting crop...", C_OK)
+			local count = tonumber(sess.Count) or 4
+			for i = 1, count do
+				local cVer = (storyState.gardenSession and tonumber(storyState.gardenSession.Version)) or (i - 1)
+				pcall(function()
+					gardenRem:FireServer("GrowingInput", { Token = tok, Action = "Clip", Index = i, Version = cVer })
+				end)
+				task.wait(0.2)
+			end
+			task.wait(0.4)
+			return true
+		elseif not hasDirt or sess.Kind == "Dirt" then
+			setStoryStatus("Status: Pouring dirt into pot...", C_OK)
+			storyState.autoGardenPouring = true
+			pcall(function()
+				gardenRem:FireServer("GrowingInput", { Token = tok, Action = "PourStart", Version = ver })
+			end)
+			task.wait(0.85)
+			local endVer = (storyState.gardenSession and tonumber(storyState.gardenSession.Version)) or (ver + 1)
+			pcall(function()
+				gardenRem:FireServer("GrowingInput", { Token = tok, Action = "PourEnd", Offset = Vector2.zero, Version = endVer })
+			end)
+			task.wait(0.35)
+			storyState.autoGardenPouring = false
+			return true
+		else
+			setStoryStatus("Status: Planting & covering seed...", C_OK)
+			if (sess.Phase or "Pour") == "Pour" then
+				pcall(function()
+					gardenRem:FireServer("GrowingInput", { Token = tok, Action = "SeedDrop", Offset = Vector2.zero, Version = ver })
+				end)
+				task.wait(0.25)
+			end
+			for i = 1, 4 do
+				local cVer = (storyState.gardenSession and tonumber(storyState.gardenSession.Version)) or i
+				pcall(function()
+					gardenRem:FireServer("GrowingInput", { Token = tok, Action = "Cover", Index = i, Version = cVer })
+				end)
+				task.wait(0.2)
+			end
+			return true
+		end
+	end
+
+	local function handleDarbyGoFishStep()
+		local rems = ReplicatedStorage:FindFirstChild("Remotes")
+		local ssRem = rems and rems:FindFirstChild("StandStorage")
+		if not ssRem then return false end
+
+		local ssModScript = LocalPlayer:FindFirstChild("PlayerScripts") and LocalPlayer.PlayerScripts:FindFirstChild("Core") and LocalPlayer.PlayerScripts.Core:FindFirstChild("StandStorage")
+		local ssMod = nil
+		if ssModScript then
+			local okM, m = pcall(require, ssModScript)
+			if okM and type(m) == "table" then ssMod = m end
+		end
+
+		if not storyState.goFishConn then
+			storyState.goFishView = nil
+			storyState.goFishEnded = false
+			storyState.goFishStarted = false
+			storyState.goFishDarbyKnown = {}
+			storyState.goFishLastAskSym = nil
+			storyState.goFishLastActionAt = 0
+			storyState.goFishLastEventAt = os.clock()
+			storyState.goFishConn = ssRem.OnClientEvent:Connect(function(ev, payload)
+				if ev == "Open" then
+					storyState.goFishOpen = true
+				elseif ev == "Close" or ev == "Result" then
+					storyState.goFishEnded = true
+					storyState.goFishStarted = false
+					storyState.goFishView = nil
+					storyState.goFishOpen = false
+					table.clear(storyState.goFishDarbyKnown)
+				elseif ev == "Fish" and type(payload) == "table" then
+					storyState.goFishLastEventAt = os.clock()
+					if payload.Started then
+						storyState.goFishStarted = true
+						storyState.goFishEnded = false
+					end
+					if payload.Ended or payload.Winner then
+						storyState.goFishEnded = true
+						storyState.goFishStarted = false
+						storyState.goFishView = nil
+						table.clear(storyState.goFishDarbyKnown)
+						pcall(function() ssRem:FireServer("FishLeave") end)
+						pcall(function() ssRem:FireServer("Close") end)
+						storyState.goFishOpen = false
+						return
+					end
+					if type(payload.Events) == "table" then
+						for _, e in ipairs(payload.Events) do
+							if e.View then storyState.goFishView = e.View end
+							if e.Kind == "End" or e.Kind == "Result" then
+								storyState.goFishEnded = true
+								storyState.goFishStarted = false
+								storyState.goFishView = nil
+								pcall(function() ssRem:FireServer("FishLeave") end)
+								pcall(function() ssRem:FireServer("Close") end)
+								storyState.goFishOpen = false
+								return
+							elseif e.Kind == "Ask" and storyState.goFishView and storyState.goFishView.Turn == "Darby" and e.Symbol then
+								storyState.goFishDarbyKnown[e.Symbol] = true
+							elseif e.Kind == "Book" and e.Symbol then
+								storyState.goFishDarbyKnown[e.Symbol] = nil
+							end
+						end
+					end
+				end
+			end)
+		end
+
+		if storyState.goFishStarted and (os.clock() - (storyState.goFishLastEventAt or 0)) > 12 then
+			storyState.goFishStarted = false
+			storyState.goFishView = nil
+			pcall(function() ssRem:FireServer("FishLeave") end)
+			pcall(function() ssRem:FireServer("Close") end)
+		end
+
+		if not storyState.goFishStarted then
+			if (os.clock() - (storyState.lastGardenAt or 0)) < 1.5 then return true end
+			storyState.lastGardenAt = os.clock()
+
+			local wsGame = workspace:FindFirstChild("Game")
+			local darby = wsGame and wsGame:FindFirstChild("NPCs") and wsGame.NPCs:FindFirstChild("Darby")
+			local dHrp = darby and darby:FindFirstChild("HumanoidRootPart")
+			local pp = dHrp and dHrp:FindFirstChild("StandStorageOpen")
+			local ch = LocalPlayer.Character
+			local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+			local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+			if not dHrp or not pp or not hrp then return true end
+
+			if ssMod and type(ssMod.IsActive) == "function" and ssMod:IsActive() then
+				pcall(function() ssMod:Stop() end)
+				pcall(function() ssRem:FireServer("FishLeave") end)
+				pcall(function() ssRem:FireServer("Close") end)
+				task.wait(0.3)
+			end
+			if hm and hm.Sit then
+				hm.Sit = false
+				hm.Jump = true
+				task.wait(0.3)
+			end
+			if (hrp.Position - dHrp.Position).Magnitude > 7 then
+				teleportToPosition(dHrp.Position + Vector3.new(0, 1, 4))
+				task.wait(0.3)
+			end
+
+			storyState.goFishOpen = false
+			local origStart = ssMod and ssMod.Start
+			if ssMod and origStart then ssMod.Start = function() end end
+
+			pp.Enabled = true
+			pp.HoldDuration = 1
+			pcall(function() pp:InputHoldBegin() end)
+			local tHold = os.clock() + 1.25
+			while os.clock() < tHold and not storyState.goFishOpen do
+				task.wait(0.05)
+			end
+			pcall(function() pp:InputHoldEnd() end)
+			local tWaitOpen = os.clock() + 1.5
+			while os.clock() < tWaitOpen and not storyState.goFishOpen do
+				task.wait(0.05)
+			end
+			if ssMod and origStart then ssMod.Start = origStart end
+
+			if storyState.goFishOpen then
+				setStoryStatus("Status: Starting D'Arby Go Fish...", C_OK)
+				pcall(function() ssRem:FireServer("FishStart", 1) end)
+			else
+				setStoryStatus("Status: Opening D'Arby's table...", C_WARN)
+			end
+			return true
+		end
+
+		local v = storyState.goFishView
+		if not v then
+			setStoryStatus("Status: Playing Go Fish vs D'Arby...", C_OK)
+			return true
+		end
+
+		local bYou = (v.Books and v.Books.You and #v.Books.You) or 0
+		local bDarby = (v.Books and v.Books.Darby and #v.Books.Darby) or 0
+		setStoryStatus(string.format("Status: Go Fish vs D'Arby (Books %d-%d, Pile %s)", bYou, bDarby, tostring(v.Pile or "?")), C_OK)
+
+		if (os.clock() - storyState.goFishLastActionAt) < 0.55 then return true end
+		local act = v.Action
+		if act and act.Kind == "Draw" then
+			storyState.goFishLastActionAt = os.clock()
+			pcall(function() ssRem:FireServer("FishDraw", act.Id) end)
+		elseif act and act.Kind == "Give" then
+			storyState.goFishLastActionAt = os.clock()
+			pcall(function() ssRem:FireServer("FishGive", act.Id) end)
+		elseif v.Turn == "You" and not act and type(v.Hand) == "table" then
+			local okSS, ssData = pcall(function() return require(ReplicatedStorage.Modules.StandStorage) end)
+			local symbols = okSS and ssData and ssData.Fish and ssData.Fish.Symbols or { "Jelly", "Fish", "Beyond", "Humu", "Shark", "Frog", "Seal", "Bass" }
+			local pickIdx, pickSym = nil, nil
+			local bestScore = -1
+			for i, sym in ipairs(symbols) do
+				local cnt = tonumber(v.Hand[sym]) or 0
+				if cnt > 0 then
+					local score = cnt * 10
+					if storyState.goFishDarbyKnown[sym] then score += 50 end
+					if sym == storyState.goFishLastAskSym then score -= 5 end
+					if score > bestScore then
+						bestScore = score
+						pickIdx = i
+						pickSym = sym
+					end
+				end
+			end
+			if pickIdx then
+				storyState.goFishLastAskSym = pickSym
+				storyState.goFishLastActionAt = os.clock()
+				pcall(function() ssRem:FireServer("FishAsk", pickIdx) end)
+			end
+		end
+		return true
+	end
+
+	local function runStorylineStep()
+		if not storyState.running then return end
+		if appMod.isFarmOwner and not appMod.isFarmOwner("Storyline") then return end
+
+		local snap = getStoryProgressSnapshot()
+		if snap.allDone then
+			setStoryStatus("Status: Storyline Already Completed (One-Time)", C_OK)
+			if storyState.setRunning then storyState.setRunning(false) end
+			return
+		end
+
+		if handleActiveDialogue() then
+			setStoryStatus("Status: Advancing Story Dialogue...", C_OK)
+			return
+		end
+
+		local qid = snap.currentId
+		local qDef = snap.questDef
+		if not qid or not qDef then
+			setStoryStatus("Status: No active Part 9 storyline quest.", C_WARN)
+			return
+		end
+
+		if qid ~= "P9_33B_COMPLETE_ELIMINATION" and storyState.startedElimForStory then
+			storyState.startedElimForStory = false
+			if appMod.stopEliminations then appMod.stopEliminations() end
+		end
+
+		if qid == "P9_01B_TAKE_HUBER" then
+			if handleHuberStep() then return end
+		elseif qid == "P9_22A_JODIO_GOOD_STUFF" then
+			if handleGardenStoryStep() then return end
+		elseif qid == "P9_29_EXTRACT_BAGS_GROOVE" then
+			local pg = LocalPlayer:FindFirstChild("PlayerGui")
+			local bg = pg and pg:FindFirstChild("BagsGrooveMinigame")
+			local units = bg and bg.Enabled and bg:FindFirstChild("Root") and bg.Root:FindFirstChild("Panel") and bg.Root.Panel:FindFirstChild("VeinPanel") and bg.Root.Panel.VeinPanel:FindFirstChild("Units")
+			if units then
+				setStoryStatus("Status: Extracting Bags' Groove...", C_OK)
+				for _, u in ipairs(units:GetChildren()) do
+					if u:IsA("ImageButton") and u.Visible and type(getconnections) == "function" then
+						for _, c in ipairs(getconnections(u.Activated)) do
+							task.spawn(function() pcall(function() c:Fire() end) end)
+						end
+						task.wait(0.15)
+					end
+				end
+				task.wait(0.4)
+				return
+			end
+		elseif qid == "P9_33A_DARBY_WAGER" then
+			if handleDarbyGoFishStep() then return end
+		elseif qid == "P9_20_COPY_LAND_DEEDS" then
+			local ch = LocalPlayer.Character
+			local hasRock = ch and ch:FindFirstChild("Lava Rock")
+			if not hasRock then
+				local rems = ReplicatedStorage:FindFirstChild("Remotes")
+				local itemRem = rems and rems:FindFirstChild("Item")
+				if itemRem then
+					pcall(function() itemRem:FireServer("Use", "Lava Rock") end)
+					task.wait(0.25)
+				end
+				local bp = LocalPlayer:FindFirstChild("Backpack")
+				local tool = bp and bp:FindFirstChild("Lava Rock")
+				local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+				if tool and hm then
+					pcall(function() hm:EquipTool(tool) end)
+				end
+			end
+		elseif qid == "P9_33_COMPLETE_BOUNTIES" then
+			local aqStr = ""
+			local dataF = LocalPlayer:FindFirstChild("Data")
+			local statsF = dataF and dataF:FindFirstChild("Stats")
+			local aqVal = statsF and statsF:FindFirstChild("ActiveQuest")
+			if aqVal and type(aqVal.Value) == "string" then aqStr = aqVal.Value end
+			if aqStr:find("SNOWBALL_FIGHT", 1, true) then
+				local snowEnemy = findStoryEnemyByObjective("Defeat Evil Snowman")
+				if snowEnemy and storyState.autoCombat then
+					local ch = LocalPlayer.Character
+					local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+					local tHrp, tHum = appMod.combat.isModelAlive(snowEnemy)
+					if ch and hrp and tHrp and tHum then
+						setStoryStatus("Status: Fighting " .. tostring(snowEnemy.Name) .. " (Side Activity)...", C_OK)
+						if appMod.copyElimCombatConfigTo then appMod.copyElimCombatConfigTo(storyState) end
+						storyState.inCombat = true
+						storyState.combatTarget = snowEnemy
+						appMod.combat.setNoclip(storyState, ch, true)
+						appMod.combat.applyLatch(storyState, ch, hrp, tHrp.CFrame)
+						appMod.combat.ensureStandSummon(ch, hrp)
+						appMod.combat.runComboStep(storyState, ch, hrp, snowEnemy, tHrp)
+						return
+					end
+				end
+				storyState.inCombat = false
+				storyState.combatTarget = nil
+				appMod.combat.releaseLock(storyState)
+				local ch = LocalPlayer.Character
+				local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+				local czPos = Vector3.new(-172, 21, 960)
+				if hrp and (hrp.Position - czPos).Magnitude > 120 then
+					teleportToPosition(czPos)
+				end
+				setStoryStatus("Status: Waiting for Evil Snowman spawn...", C_WARN)
+				return
+			end
+		elseif qid == "P9_33B_COMPLETE_ELIMINATION" then
+			if not storyState.startedElimForStory and appMod.isEliminationsRunning and not appMod.isEliminationsRunning() then
+				storyState.startedElimForStory = true
+				if appMod.stopEliminations then
+					-- Hand off to Eliminations if needed via UI toggle
+				end
+			end
+			setStoryStatus("Status: Complete 1 Elimination (see Eliminations tab)", C_WARN)
+			return
+		end
+
+		local objs = qDef.Objectives or {}
+		local activeObjKey = nil
+		for k, req in pairs(objs) do
+			local cur = tonumber(snap.objectives[k]) or 0
+			if cur < (tonumber(req) or 1) then
+				activeObjKey = tostring(k)
+				break
+			end
+		end
+
+		-- Combat objective check
+		if activeObjKey and (activeObjKey:sub(1, 7) == "Defeat " or activeObjKey == "Howler_NingboDefeated" or activeObjKey == "KeyWest_Finish") then
+			local enemy = findStoryEnemyByObjective(activeObjKey)
+			if enemy and storyState.autoCombat then
+				local ch = LocalPlayer.Character
+				local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+				local tHrp, tHum = appMod.combat.isModelAlive(enemy)
+				if ch and hrp and tHrp and tHum then
+					setStoryStatus("Status: Fighting " .. tostring(enemy.Name) .. "...", C_OK)
+					if appMod.copyElimCombatConfigTo then appMod.copyElimCombatConfigTo(storyState) end
+					storyState.inCombat = true
+					storyState.combatTarget = enemy
+					appMod.combat.setNoclip(storyState, ch, true)
+					appMod.combat.applyLatch(storyState, ch, hrp, tHrp.CFrame)
+					appMod.combat.ensureStandSummon(ch, hrp)
+					appMod.combat.runComboStep(storyState, ch, hrp, enemy, tHrp)
+					return
+				end
+			end
+		end
+		storyState.inCombat = false
+		storyState.combatTarget = nil
+		appMod.combat.releaseLock(storyState)
+
+		if (os.clock() - storyState.lastActionAt) < 0.75 then return end
+		storyState.lastActionAt = os.clock()
+
+		local tgtPos = resolveStoryTargetPos(snap)
+		if not tgtPos then
+			setStoryStatus("Status: Waiting on target (" .. tostring(qDef.Title) .. ")", C_WARN)
+			return
+		end
+
+		local ch = LocalPlayer.Character
+		local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+		if not hrp then return end
+
+		if (hrp.Position - tgtPos).Magnitude > 14 then
+			setStoryStatus("Status: Going to " .. tostring(LocalPlayer:GetAttribute("VisibleQuestTrackerName") or qDef.Title), C_OK)
+			if qid == "P9_24_GO_TO_HOSPITAL" then
+				-- Server anti-TP rejects CFrame moves while carrying Usagi; use PathfindingService + MoveTo
+				local PathfindingService = game:GetService("PathfindingService")
+				local hm = ch:FindFirstChildOfClass("Humanoid")
+				if hm then
+					local path = PathfindingService:CreatePath({ AgentRadius = 2.5, AgentHeight = 5, AgentCanJump = true })
+					local okP = pcall(function() path:ComputeAsync(hrp.Position, tgtPos) end)
+					local wps = (okP and path.Status == Enum.PathStatus.Success) and path:GetWaypoints() or { { Position = tgtPos, Action = Enum.PathWaypointAction.Walk } }
+					for _, wp in ipairs(wps) do
+						if not storyState.running or not hrp or not hrp.Parent then break end
+						if LocalPlayer:GetAttribute("CarryingUsagi") ~= true then break end
+						hm.WalkSpeed = 32
+						if wp.Action == Enum.PathWaypointAction.Jump then hm.Jump = true end
+						hm:MoveTo(wp.Position)
+						local t0 = os.clock()
+						while storyState.running and hrp and hrp.Parent and (hrp.Position - wp.Position).Magnitude > 5 and (os.clock() - t0) < 3 do
+							hm.WalkSpeed = 32
+							task.wait(0.05)
+						end
+					end
+				end
+			else
+				teleportToPosition(tgtPos)
+				task.wait(0.25)
+			end
+		end
+
+		local pp = findNearestPromptNear(tgtPos, 32, activeObjKey)
+		if pp then
+			local ppPos = getModelPos(pp.Parent)
+			if ppPos and (hrp.Position - ppPos).Magnitude > 8 then
+				teleportToPosition(ppPos)
+				task.wait(0.2)
+			end
+			storyState.promptCooldowns[pp] = os.clock() + 3.0
+			setStoryStatus("Status: Interacting (" .. tostring(pp.ActionText ~= "" and pp.ActionText or pp.Name) .. ")", C_OK)
+			firePromptObj(pp)
+		else
+			local hm = ch:FindFirstChildOfClass("Humanoid")
+			if hm then
+				hm:MoveTo(tgtPos + Vector3.new(math.random(-2, 2), 0, math.random(-2, 2)))
+			end
+			setStoryStatus("Status: Triggering " .. tostring(qDef.Title) .. "...", C_OK)
+		end
+	end
+
+	local function setStoryRunning(shouldRun)
+		shouldRun = (shouldRun == true)
+		if shouldRun then
+			local snap = getStoryProgressSnapshot()
+			if snap.allDone then
+				setStoryStatus("Status: Storyline Already Completed (One-Time)", C_OK)
+				shouldRun = false
+			end
+		end
+		storyState.running = shouldRun
+		if not shouldRun then
+			storyState.inCombat = false
+			storyState.combatTarget = nil
+			appMod.combat.releaseLock(storyState)
+			if storyState.statusText:find("Running", 1, true) or storyState.statusText:find("Going", 1, true) or storyState.statusText:find("Fighting", 1, true) then
+				setStoryStatus("Status: Idle", C_SUB)
+			end
+		else
+			setStoryStatus("Status: Running Auto Storyline...", C_OK)
+		end
+		if storyUi.startBtn then
+			storyUi.startBtn.Text = shouldRun and "Stop Auto Storyline" or "Start Auto Storyline"
+			storyUi.startBtn.BackgroundColor3 = shouldRun and C_ERR or C_ACCENT
+		end
+		if appMod.getActiveFarmOwner then appMod.getActiveFarmOwner(true) end
+		if activeTab and activeTab.isStoryline then updateCountLabel() end
+	end
+	storyState.setRunning = setStoryRunning
+
+	appMod.isStorylineRunning = function() return storyState.running == true end
+	appMod.stopStoryline = function() setStoryRunning(false) end
+	appMod.getStorylineHeaderBadge = function()
+		if storyState.running then return "STORY", C_OK end
+		local snap = getStoryProgressSnapshot()
+		if snap.allDone then return "DONE", C_OK end
+		return tostring(snap.doneCount) .. "/" .. tostring(snap.total), C_ROW_HOT
+	end
+	appMod.serializeStorylineConfig = function()
+		return {
+			autoDialogue = storyState.autoDialogue,
+			autoHuber = storyState.autoHuber,
+			autoCombat = storyState.autoCombat,
+			autoHeavy = storyState.autoHeavy,
+		}
+	end
+	appMod.applyStorylineConfig = function(cfg)
+		if type(cfg) ~= "table" then return end
+		if cfg.autoDialogue ~= nil then
+			storyState.autoDialogue = (cfg.autoDialogue == true)
+			if storyUi.autoDialogue then storyUi.autoDialogue.setState(storyState.autoDialogue, true) end
+		end
+		if cfg.autoHuber ~= nil then
+			storyState.autoHuber = (cfg.autoHuber == true)
+			if storyUi.autoHuber then storyUi.autoHuber.setState(storyState.autoHuber, true) end
+		end
+		if cfg.autoCombat ~= nil then
+			storyState.autoCombat = (cfg.autoCombat == true)
+			if storyUi.autoCombat then storyUi.autoCombat.setState(storyState.autoCombat, true) end
+		end
+		if cfg.autoHeavy ~= nil then
+			storyState.autoHeavy = (cfg.autoHeavy == true)
+			if storyUi.autoHeavy then storyUi.autoHeavy.setState(storyState.autoHeavy, true) end
+		end
+	end
+
+	appMod.registerFarmHandler("Storyline", {
+		label = "Storyline (Part 9)",
+		isEnabled = function() return storyState.running == true end,
+		hasWork = function()
+			if not storyState.running then return false end
+			return not getStoryProgressSnapshot().allDone
+		end,
+		onYield = function()
+			appMod.combat.releaseLock(storyState)
+		end,
+	})
+
+	RunService.Heartbeat:Connect(function()
+		if not isInstanceAlive() then return end
+		if not storyState.running or not storyState.inCombat then return end
+		if appMod.isFarmOwner and not appMod.isFarmOwner("Storyline") then return end
+		local target = storyState.combatTarget
+		if not target then return end
+		local ch = LocalPlayer.Character
+		local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+		local tHrp, tHum = appMod.combat.isModelAlive(target)
+		if not ch or not hrp or not tHrp or not tHum then return end
+		appMod.combat.applyLatch(storyState, ch, hrp, tHrp.CFrame)
+		if appMod.combat.alignStand then
+			appMod.combat.alignStand(ch, hrp, nil, tHrp.CFrame, 0.35, false)
+		end
+	end)
+
+	task.spawn(function()
+		while isInstanceAlive() do
+			task.wait(storyState.inCombat and 0.015 or 0.22)
+			if storyState.running then
+				local okS, errS = pcall(runStorylineStep)
+				if not okS then
+					warn("[Storyline Error] " .. tostring(errS))
+				end
+			end
+			if activeTab and activeTab.isStoryline then
+				pcall(refreshStoryUI)
+			end
+		end
+	end)
+
+	appMod.buildStorylineBody = function(tab, parentFrame)
+		storyState.tab = tab
+		local body = Instance.new("Frame")
+		body.Position = UDim2.fromOffset(143, 38)
+		body.Size = UDim2.new(1, -143, 1, -82)
+		body.BackgroundTransparency = 1
+		body.Visible = false
+		body.Parent = parentFrame
+
+		local startBtn = Instance.new("TextButton")
+		startBtn.Text = "Start Auto Storyline"
+		startBtn.Font = Enum.Font.GothamBold
+		startBtn.TextSize = 12
+		startBtn.TextColor3 = C_TEXT
+		startBtn.BackgroundColor3 = C_ACCENT
+		startBtn.BorderSizePixel = 0
+		startBtn.Position = UDim2.fromOffset(PAGE_PAD_X, 6)
+		startBtn.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 28)
+		startBtn.Parent = body
+		corner(startBtn, 6)
+		storyUi.startBtn = startBtn
+		startBtn.MouseButton1Click:Connect(function()
+			setStoryRunning(not storyState.running)
+		end)
+
+		local statusLbl = Instance.new("TextLabel")
+		statusLbl.Text = storyState.statusText
+		statusLbl.Font = Enum.Font.Gotham
+		statusLbl.TextSize = 11
+		statusLbl.TextColor3 = storyState.statusColor
+		statusLbl.BackgroundTransparency = 1
+		statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+		statusLbl.TextTruncate = Enum.TextTruncate.AtEnd
+		statusLbl.Position = UDim2.fromOffset(PAGE_PAD_X, 38)
+		statusLbl.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 16)
+		statusLbl.Parent = body
+		storyUi.statusLbl = statusLbl
+
+		local scroll = Instance.new("ScrollingFrame")
+		scroll.Position = UDim2.fromOffset(0, 58)
+		scroll.Size = UDim2.new(1, 0, 1, -58)
+		scroll.BackgroundTransparency = 1
+		scroll.BorderSizePixel = 0
+		scroll.ScrollBarThickness = 4
+		scroll.ScrollBarImageColor3 = C_ACCENT
+		scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+		scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		scroll.Parent = body
+
+		local y = 0
+		local card = Instance.new("Frame")
+		card.Position = UDim2.fromOffset(PAGE_PAD_X, y)
+		card.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 68)
+		card.BackgroundColor3 = C_PANEL
+		card.BorderSizePixel = 0
+		card.Parent = scroll
+		corner(card, 6)
+		stroke(card, C_STROKE, 1, 0.4)
+
+		local questLbl = Instance.new("TextLabel")
+		questLbl.Text = "Loading Storyline..."
+		questLbl.Font = Enum.Font.GothamBold
+		questLbl.TextSize = 12
+		questLbl.TextColor3 = C_TEXT
+		questLbl.BackgroundTransparency = 1
+		questLbl.TextXAlignment = Enum.TextXAlignment.Left
+		questLbl.TextTruncate = Enum.TextTruncate.AtEnd
+		questLbl.Position = UDim2.fromOffset(10, 6)
+		questLbl.Size = UDim2.new(1, -92, 0, 18)
+		questLbl.Parent = card
+		storyUi.questLbl = questLbl
+
+		local objLbl = Instance.new("TextLabel")
+		objLbl.Text = ""
+		objLbl.Font = Enum.Font.Gotham
+		objLbl.TextSize = 10
+		objLbl.TextColor3 = C_SUB
+		objLbl.BackgroundTransparency = 1
+		objLbl.TextXAlignment = Enum.TextXAlignment.Left
+		objLbl.TextYAlignment = Enum.TextYAlignment.Top
+		objLbl.TextWrapped = true
+		objLbl.Position = UDim2.fromOffset(10, 26)
+		objLbl.Size = UDim2.new(1, -92, 0, 36)
+		objLbl.Parent = card
+		storyUi.objLbl = objLbl
+
+		local tpBtn = Instance.new("TextButton")
+		tpBtn.Text = "TP Target"
+		tpBtn.Font = Enum.Font.GothamBold
+		tpBtn.TextSize = 10
+		tpBtn.TextColor3 = C_TEXT
+		tpBtn.BackgroundColor3 = C_ACCENT
+		tpBtn.BorderSizePixel = 0
+		tpBtn.Position = UDim2.new(1, -76, 0, 20)
+		tpBtn.Size = UDim2.fromOffset(66, 26)
+		tpBtn.Parent = card
+		corner(tpBtn, 5)
+		tpBtn.MouseButton1Click:Connect(function()
+			local p = resolveStoryTargetPos(getStoryProgressSnapshot())
+			if p then
+				teleportToPosition(p)
+				setStoryStatus("Status: Teleported to Quest Target", C_OK)
+			else
+				setStoryStatus("Status: No tracker target available", C_WARN)
+			end
+		end)
+		y += 76
+
+		local function addStoryToggle(label, initVal, cb)
+			local row = Instance.new("Frame")
+			row.Position = UDim2.fromOffset(PAGE_PAD_X, y)
+			row.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 30)
+			row.BackgroundColor3 = C_PANEL
+			row.BorderSizePixel = 0
+			row.Parent = scroll
+			corner(row, 6)
+			stroke(row, C_STROKE, 1, 0.4)
+
+			local lbl = Instance.new("TextLabel")
+			lbl.Text = label
+			lbl.Font = Enum.Font.Gotham
+			lbl.TextSize = 11
+			lbl.TextColor3 = C_TEXT
+			lbl.BackgroundTransparency = 1
+			lbl.TextXAlignment = Enum.TextXAlignment.Left
+			lbl.Position = UDim2.fromOffset(10, 0)
+			lbl.Size = UDim2.new(1, -66, 1, 0)
+			lbl.Parent = row
+
+			local stateVal = (initVal == true)
+			local btn = Instance.new("TextButton")
+			btn.Text = stateVal and "ON" or "OFF"
+			btn.Font = Enum.Font.GothamBold
+			btn.TextSize = 10
+			btn.TextColor3 = C_TEXT
+			btn.BackgroundColor3 = stateVal and C_OK or C_ROW_HOT
+			btn.BorderSizePixel = 0
+			btn.Position = UDim2.new(1, -52, 0.5, -10)
+			btn.Size = UDim2.fromOffset(44, 20)
+			btn.Parent = row
+			corner(btn, 5)
+
+			local function setState(v, silent)
+				stateVal = (v == true)
+				btn.Text = stateVal and "ON" or "OFF"
+				btn.BackgroundColor3 = stateVal and C_OK or C_ROW_HOT
+				cb(stateVal)
+				if not silent and appMod.saveConfig then appMod.saveConfig() end
+			end
+			btn.MouseButton1Click:Connect(function() setState(not stateVal) end)
+			y += 35
+			return { setState = setState }
+		end
+
+		storyUi.autoDialogue = addStoryToggle("Auto Dialogue Choices", storyState.autoDialogue, function(v) storyState.autoDialogue = v end)
+		storyUi.autoHuber = addStoryToggle("Auto Huber Ride", storyState.autoHuber, function(v) storyState.autoHuber = v end)
+		storyUi.autoCombat = addStoryToggle("Auto Story Combat", storyState.autoCombat, function(v) storyState.autoCombat = v end)
+		storyUi.autoHeavy = addStoryToggle("Auto Heavy Swing", storyState.autoHeavy, function(v) storyState.autoHeavy = v end)
+
+		local listHdr = Instance.new("TextLabel")
+		listHdr.Text = "Part 9 Storyline Checklist (One-Time)"
+		listHdr.Font = Enum.Font.GothamBold
+		listHdr.TextSize = 11
+		listHdr.TextColor3 = C_ACCENT_SOFT
+		listHdr.BackgroundTransparency = 1
+		listHdr.TextXAlignment = Enum.TextXAlignment.Left
+		listHdr.Position = UDim2.fromOffset(PAGE_PAD_X, y + 4)
+		listHdr.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 18)
+		listHdr.Parent = scroll
+		y += 24
+
+		local snap = getStoryProgressSnapshot()
+		storyUi.listScroll = scroll
+		table.clear(storyUi.rows)
+		for i, qid in ipairs(snap.chain) do
+			local rowLbl = Instance.new("TextLabel")
+			rowLbl.Text = ""
+			rowLbl.Font = Enum.Font.Gotham
+			rowLbl.TextSize = 10
+			rowLbl.TextColor3 = C_SUB
+			rowLbl.BackgroundColor3 = C_HEADER
+			rowLbl.BorderSizePixel = 0
+			rowLbl.TextXAlignment = Enum.TextXAlignment.Left
+			rowLbl.TextTruncate = Enum.TextTruncate.AtEnd
+			rowLbl.Position = UDim2.fromOffset(PAGE_PAD_X, y)
+			rowLbl.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 20)
+			rowLbl.Parent = scroll
+			corner(rowLbl, 4)
+			local pad = Instance.new("UIPadding")
+			pad.PaddingLeft = UDim.new(0, 8)
+			pad.Parent = rowLbl
+			storyUi.rows[i] = rowLbl
+			y += 23
+		end
+
+		local bottomSpacer = Instance.new("Frame")
+		bottomSpacer.BackgroundTransparency = 1
+		bottomSpacer.Position = UDim2.fromOffset(0, y)
+		bottomSpacer.Size = UDim2.new(1, 0, 0, 40)
+		bottomSpacer.Parent = scroll
+
+		tab.body = body
+		tab.state = { shownCount = 0 }
+		refreshStoryUI()
+	end
+end)()
+
+--=====================================================================
 -- Configs System & Auto-Load Persistence
 --=====================================================================
 ;(function()
@@ -21825,6 +23334,7 @@ local function serializeCurrentConfig()
 		eliminations = appMod.serializeElimConfig and appMod.serializeElimConfig() or nil,
 		events       = appMod.serializeEventsConfig and appMod.serializeEventsConfig() or nil,
 		raids        = appMod.serializeRaidsConfig and appMod.serializeRaidsConfig() or nil,
+		storyline    = appMod.serializeStorylineConfig and appMod.serializeStorylineConfig() or nil,
 		priority     = appMod.farmPriority and { order = table.clone(appMod.farmPriority.order) } or nil,
 	}
 end
@@ -21891,6 +23401,10 @@ local function applyConfigTable(cfg)
 
 	if type(cfg.raids) == "table" and appMod.applyRaidsConfig then
 		appMod.applyRaidsConfig(cfg.raids)
+	end
+
+	if type(cfg.storyline) == "table" and appMod.applyStorylineConfig then
+		appMod.applyStorylineConfig(cfg.storyline)
 	end
 
 	local perfCfg = type(cfg.perf) == "table" and cfg.perf or cfg.autoCollect
@@ -22851,6 +24365,8 @@ do
 
 		if tab.isRaids then
 			appMod.buildRaidsBody(tab, main)
+		elseif tab.isStoryline then
+			appMod.buildStorylineBody(tab, main)
 		elseif tab.isBosses then
 			appMod.buildSpawnedBossesBody(tab, main)
 		elseif tab.isElims then
@@ -23289,6 +24805,15 @@ updateCountLabel = function()
 		local badgeText, badgeColor = appMod.getRaidsHeaderBadge and appMod.getRaidsHeaderBadge() or "IDLE", C_ROW_HOT
 		if type(appMod.getRaidsHeaderBadge) == "function" then
 			badgeText, badgeColor = appMod.getRaidsHeaderBadge()
+		end
+		countLabel.Text = badgeText
+		countLabel.BackgroundColor3 = badgeColor
+		countLabel.Size = UDim2.fromOffset(72, 22)
+		return
+	elseif activeTab.isStoryline then
+		local badgeText, badgeColor = "IDLE", C_ROW_HOT
+		if type(appMod.getStorylineHeaderBadge) == "function" then
+			badgeText, badgeColor = appMod.getStorylineHeaderBadge()
 		end
 		countLabel.Text = badgeText
 		countLabel.BackgroundColor3 = badgeColor
