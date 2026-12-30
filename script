@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v122 + SBR v37)
+-- Stand Out • Merged Universal Script (Main Game v138 + SBR v37)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -7156,7 +7156,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v122"
+_G.StandOut_Version = "v138"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -9402,23 +9402,40 @@ local function buildSlider(parent, label, minVal, maxVal, defaultVal, yOffset, i
 	stroke(textBox, C_STROKE, 1, 0.45)
 
 	local currentVal = defaultVal
+	local updatingText = false
 
-	local function setValue(val)
+	local function applyVisuals(val)
 		currentVal = math.clamp(val, minVal, maxVal)
 		if isInt then currentVal = math.round(currentVal) end
 		local alpha = (currentVal - minVal) / (maxVal - minVal)
 		fill.Size = UDim2.new(alpha, 0, 1, 0)
 		thumb.Position = UDim2.new(alpha, -7, 0.5, -7)
-		textBox.Text = isInt and string.format("%d", currentVal) or string.format("%.1f", currentVal)
 		if onChange then onChange(currentVal) end
 	end
+
+	local function setValue(val)
+		applyVisuals(val)
+		updatingText = true
+		textBox.Text = isInt and string.format("%d", currentVal) or string.format("%.1f", currentVal)
+		updatingText = false
+	end
+
+	textBox:GetPropertyChangedSignal("Text"):Connect(function()
+		if updatingText then return end
+		local num = tonumber(textBox.Text)
+		if num then
+			applyVisuals(num)
+		end
+	end)
 
 	textBox.FocusLost:Connect(function()
 		local num = tonumber(textBox.Text)
 		if num then
 			setValue(num)
 		else
+			updatingText = true
 			textBox.Text = isInt and string.format("%d", currentVal) or string.format("%.1f", currentVal)
+			updatingText = false
 		end
 	end)
 
@@ -9432,6 +9449,11 @@ local function buildSlider(parent, label, minVal, maxVal, defaultVal, yOffset, i
 	end)
 	sliderFrame.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
 			dragging = false
 		end
 	end)
@@ -13185,7 +13207,7 @@ end
 
 local function resetStuckCombatStates(pc, u69)
 	local pend = u69 and rawget(u69, "serverMeleePending")
-	if pend and pend.Answer == nil and (os.clock() - lastBargeSwingAt) < 1.5 then
+	if pend and pend.Answer == nil and (os.clock() - lastBargeSwingAt) < 0.65 then
 		return
 	end
 	local u10 = extractStateFlags(pc)
@@ -18319,11 +18341,9 @@ local function dispatchSkillAttack(skillName, isEX, targetModel, tHrp, shouldHol
 		end
 
 		st.lastSkillAt = sentAt
-		if isEX then
-			local baseCd = (type(sDef) == "table" and tonumber(sDef.Cooldown)) or 8
-			st.skillLocalCd[skillName] = sentAt + math.clamp(baseCd * 0.85, 2.0, 25.0)
-		end
-		return true, (holdMove and math.max(0.15, (holdDur + 0.12) - (os.clock() - sentAt)) or 0.15)
+		local baseCd = (type(sDef) == "table" and tonumber(sDef.Cooldown)) or (isEX and 8 or 5)
+		st.skillLocalCd[skillName] = sentAt + math.clamp(baseCd * 0.85, isEX and 2.0 or 1.5, 25.0)
+		return true, (holdMove and math.max(0.18, (holdDur + 0.14) - (os.clock() - sentAt)) or 0.18)
 	end
 	return false, 0
 end
@@ -18448,7 +18468,8 @@ local function buildDynamicLightPayload(char, token, standObj, iter)
 	end
 
 	local nextIter = (safeIter % loopLen) + 1
-	local swingStepDelay = math.max(0.24, at1 + math.max(0.08, len1 * 0.70))
+	local freeAfter = at1 + len1 + tail * 0.45
+	local swingStepDelay = math.max(0.28, at1 + len1 + tail * 0.55)
 	return {
 		Heavy = false,
 		Size = size1,
@@ -18459,7 +18480,7 @@ local function buildDynamicLightPayload(char, token, standObj, iter)
 		Iteration = safeIter,
 		Windup = lightHitEvents ~= nil,
 		BlockedLag = pInfo and pInfo.BlockedEndlag or nil,
-		FreeAfter = swingStepDelay,
+		FreeAfter = freeAfter,
 		Anim = animTbl,
 		Contacts = {
 			{
@@ -18522,6 +18543,7 @@ local function fireLightSwing(targetModel, stateObj)
 			end
 		end)
 		if okFire then
+			lastBargeSwingAt = os.clock()
 			task.delay(releaseDelay, function()
 				if _G.StandOut_LastBasicToken ~= nextToken then return end
 				pcall(function()
@@ -18734,11 +18756,41 @@ local function releaseCharacterLockState(st)
 end
 
 local function runComboCombatStep(st, char, hrp, targetModel, tHrp)
+	if st and appMod.copyElimCombatConfigTo then
+		appMod.copyElimCombatConfigTo(st)
+	end
 	local now = os.clock()
 	local data = LocalPlayer:FindFirstChild("Data")
 	local skillBusy = data and data:FindFirstChild("SkillActive") and data.SkillActive.Value == true
 	local isStunned = (char:GetAttribute("Stunned") == true)
-	if skillBusy or isStunned or now < (st.attackBusyUntil or 0) then
+
+	-- Reset combo state cleanly when switching targets
+	if st.lastCombatTarget ~= targetModel then
+		st.lastCombatTarget = targetModel
+		st.m1ComboCount = 0
+		st.swingIter = 1
+		st.attackBusyUntil = 0
+	end
+
+	-- Transition immediately back into fresh M1s the moment a skill finishes
+	if st.wasSkillActive and not skillBusy then
+		st.wasSkillActive = false
+		st.m1ComboCount = 0
+		st.swingIter = 1
+		st.attackBusyUntil = math.min(st.attackBusyUntil or 0, now + 0.08)
+		local ctrlR, u69R = getPlayerController()
+		if ctrlR then resetStuckCombatStates(ctrlR, u69R) end
+	elseif skillBusy then
+		st.wasSkillActive = true
+		return false
+	end
+
+	if isStunned then
+		st.swingIter = 1
+		return false
+	end
+
+	if now < (st.attackBusyUntil or 0) then
 		return false
 	end
 
@@ -18848,6 +18900,7 @@ appMod.combat = {
 	getEquippedStand  = getEquippedStandName,
 	isStandSummoned   = isStandProperlySummoned,
 	ensureStandSummon = ensureStandReadyForBarge,
+	fireHeavy         = fireHeavySwing,
 }
 
 local function setElimCharacterNoclip(char, enabled)
@@ -18901,11 +18954,19 @@ appMod.isEliminationsRunning = function() return elimState.running == true end
 appMod.stopEliminations = function() setElimRunning(false) end
 appMod.copyElimCombatConfigTo = function(dst)
 	if type(dst) ~= "table" then return end
-	dst.autoLight     = elimUi.autoLight and elimUi.autoLight.getState() or elimState.autoLight
-	dst.autoHeavy     = elimUi.autoHeavy and elimUi.autoHeavy.getState() or elimState.autoHeavy
-	dst.m1BeforeMove  = elimUi.m1CountSlider and elimUi.m1CountSlider.getValue() or elimState.m1BeforeMove
-	dst.latchMode     = elimUi.latchModeDrop and elimUi.latchModeDrop.getValue() or elimState.latchMode
-	dst.latchDistance = elimUi.latchOffset and elimUi.latchOffset.getValue() or elimState.latchDistance
+	if elimUi.autoLight then
+		dst.autoLight = (elimUi.autoLight.getState() == true)
+	else
+		dst.autoLight = (elimState.autoLight == true)
+	end
+	if elimUi.autoHeavy then
+		dst.autoHeavy = (elimUi.autoHeavy.getState() == true)
+	else
+		dst.autoHeavy = (elimState.autoHeavy == true)
+	end
+	dst.m1BeforeMove   = elimUi.m1CountSlider and elimUi.m1CountSlider.getValue() or elimState.m1BeforeMove
+	dst.latchMode      = elimUi.latchModeDrop and elimUi.latchModeDrop.getValue() or elimState.latchMode
+	dst.latchDistance  = elimUi.latchOffset and elimUi.latchOffset.getValue() or elimState.latchDistance
 	dst.selectedSkills = elimUi.skillsDrop and elimUi.skillsDrop.getValue() or elimState.selectedSkills
 	dst.heldSkills     = elimUi.holdSkillsDrop and elimUi.holdSkillsDrop.getValue() or elimState.heldSkills
 	dst.selectedEX     = elimUi.exMovesDrop and elimUi.exMovesDrop.getValue() or elimState.selectedEX
@@ -19365,17 +19426,23 @@ end)()
 		{
 			id = "santa_presents",
 			name = "Santa Presents (Santa Hubert)",
-			supportsFarm = false,
+			supportsFarm = true,
+			isPickupFarm = true,
 			getContainer = function()
 				local g = workspace:FindFirstChild("Game")
 				return g and g:FindFirstChild("WorldEventDrops")
 			end,
 			match = function(inst)
-				local ln = string.lower(inst.Name)
-				return ln:find("present", 1, true) ~= nil or ln:find("gift", 1, true) ~= nil
+				if not inst or not inst:IsA("Model") then return false end
+				if inst.Name == "Coal" or inst:FindFirstChild("Ember") then return false end
+				local pp = inst:FindFirstChild("WorldEventPickup", true)
+				if not pp or not pp:IsA("ProximityPrompt") or not pp.Enabled then return false end
+				local act = string.lower(tostring(pp.ActionText or ""))
+				if act:find("rigged", 1, true) then return false end
+				return act:find("open present", 1, true) ~= nil
 			end,
 			getDisplayName = function(inst)
-				return inst.Name
+				return inst.Name .. " Present"
 			end,
 		},
 	}
@@ -19632,7 +19699,7 @@ end)()
 		if not eventsState.running then return end
 		if not appMod.combat then return end
 		local def = getSelectedEventDef()
-		if not def or not def.supportsFarm then return end
+		if not def or not def.supportsFarm or def.isPickupFarm then return end
 
 		local char = LocalPlayer.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -19686,6 +19753,53 @@ end)()
 			if not char or not hrp or not hum or hum.Health <= 0 then
 				appMod.combat.releaseLock(eventsState)
 				setEventStatus("Status: Waiting for character...", C_WARN)
+				continue
+			end
+
+			if def.isPickupFarm then
+				local container = def.getContainer and def.getContainer()
+				local bestItem, bestPp, bestPos, bestDist = nil, nil, nil, math.huge
+				if container then
+					for _, item in ipairs(container:GetChildren()) do
+						if def.match(item) then
+							local pp = item:FindFirstChild("WorldEventPickup", true)
+							local okP, piv = pcall(function() return item:GetPivot().Position end)
+							if pp and okP and piv then
+								local d = (piv - hrp.Position).Magnitude
+								if d < bestDist then
+									bestDist = d
+									bestItem = item
+									bestPp = pp
+									bestPos = piv
+								end
+							end
+						end
+					end
+				end
+				if not bestItem or not bestPp or not bestPos then
+					setEventStatus("Status: Watching for safe Santa presents... | Opened: " .. tostring(eventsState.completedCount), C_SUB)
+					waitDur = 0.35
+					continue
+				end
+				setEventStatus("Status: Opening " .. tostring(bestItem.Name) .. " Present... | Opened: " .. tostring(eventsState.completedCount), C_OK)
+				if (hrp.Position - bestPos).Magnitude > 7 then
+					teleportToPosition(bestPos + Vector3.new(0, 2.5, 0))
+					task.wait(0.22)
+				end
+				if bestItem.Parent and bestPp.Parent and bestPp.Enabled then
+					local hold = tonumber(bestPp.HoldDuration) or 1.0
+					pcall(function() bestPp:InputHoldBegin() end)
+					local tEnd = os.clock() + hold + 0.25
+					while os.clock() < tEnd and eventsState.running and bestItem.Parent and bestPp.Parent and bestPp.Enabled do
+						task.wait(0.05)
+					end
+					pcall(function() bestPp:InputHoldEnd() end)
+					task.wait(0.15)
+					if not bestItem.Parent or not bestPp.Enabled then
+						eventsState.completedCount += 1
+					end
+				end
+				waitDur = 0.15
 				continue
 			end
 
@@ -21943,6 +22057,15 @@ end)()
 				return true
 			end
 		end
+		if pp:GetAttribute("StoryAction") == "HowlerCheckpoint" or (tonumber(pp.HoldDuration) or 0) > 0 then
+			local hold = math.max(0.1, tonumber(pp.HoldDuration) or 0.65)
+			pcall(function()
+				pp:InputHoldBegin()
+				task.wait(hold + 0.2)
+				pp:InputHoldEnd()
+			end)
+			return true
+		end
 		if type(fireproximityprompt) == "function" then
 			local ok = pcall(fireproximityprompt, pp)
 			if ok then return true end
@@ -21965,6 +22088,9 @@ end)()
 		storyState.lastDialogueAt = os.clock()
 
 		local holder = dlg:FindFirstChild("Holder")
+		local titleLbl = holder and holder:FindFirstChild("Title")
+		local dlgTitle = titleLbl and string.lower(tostring(titleLbl.Text or "")) or ""
+		local isDockhandDlg = (dlgTitle:find("dockhand", 1, true) ~= nil)
 		local choices = holder and holder:FindFirstChild("Choices")
 		if choices then
 			local btns = {}
@@ -21985,8 +22111,18 @@ end)()
 			end
 			if #btns > 0 then
 				table.sort(btns, function(a, b) return a.order < b.order end)
+				if isDockhandDlg then
+					for _, item in ipairs(btns) do
+						if item.text:find("never mind", 1, true) or item.text:find("close", 1, true) or item.text:find("leave", 1, true) then
+							for _, c in ipairs(getconnections(item.btn.Activated)) do task.spawn(function() pcall(function() c:Fire() end) end) end
+							for _, c in ipairs(getconnections(item.btn.MouseButton1Click)) do task.spawn(function() pcall(function() c:Fire() end) end) end
+							return true
+						end
+					end
+					return true
+				end
 				local declineWords = { "never mind", "later", "cancel", "leave", "bye", "close", "not now", "no thanks", "decline" }
-				local preferWords = { "we didnt steal", "yes", "sure", "ready", "deal", "okay", "ok", "let's", "continue", "accept", "deliver", "present", "confirm", "talk", "ask", "rohan", "watch", "deeds", "howler", "meryl", "jodio", "usagi", "check", "approve", "go" }
+				local preferWords = { "yokohama", "open the staff", "we didnt steal", "yes", "sure", "ready", "deal", "okay", "ok", "let's", "continue", "accept", "deliver", "present", "confirm", "talk", "ask", "rohan", "watch", "deeds", "howler", "meryl", "jodio", "usagi", "check", "approve", "go" }
 				local picked = nil
 				for _, item in ipairs(btns) do
 					local isDecline = false
@@ -22058,7 +22194,9 @@ end)()
 						local cd = storyState.promptCooldowns[d]
 						if not cd or nowClk >= cd then
 							local isSeat = (d.Name == "SeatSit" or string.lower(d.ActionText) == "sit")
-							if not (isSeat and not wantSeat) then
+							local fnLow = string.lower(d:GetFullName())
+							local isDockhand = fnLow:find("dockhand", 1, true) ~= nil or fnLow:find("boatrecover", 1, true) ~= nil or string.lower(d.ObjectText or ""):find("dockhand", 1, true) ~= nil
+							if not (isSeat and not wantSeat) and not isDockhand then
 								local p = getModelPos(d.Parent)
 								if p then
 									local dist = (p - pos).Magnitude
@@ -22068,6 +22206,7 @@ end)()
 										if wantTalk and isTalk then score += 100 end
 										if wantTalk and d:GetAttribute("StoryServerDialogue") == true then score += 50 end
 										if wantSeat and isSeat then score += 100 end
+										if d:GetAttribute("StoryAction") == "HowlerCheckpoint" then score += 200 end
 										if folderName == "Effects" then score += 25 end
 										if score > bestScore then
 											bestScore = score
@@ -22118,12 +22257,36 @@ end)()
 	end
 
 	local function resolveStoryTargetPos(snap)
-		local trkPos = LocalPlayer:GetAttribute("VisibleQuestTrackerPosition")
-		if typeof(trkPos) == "Vector3" and trkPos.Magnitude > 1 then
-			return trkPos
-		end
 		local qid = snap.currentId
+		local qDef = snap.questDef
 		local qMod = snap.qMod
+
+		-- Howler arc (P9_35-P9_47) uses personal checkpoint prompts inside StoryActors.HowlerCheckpointAnchor_<UserId>
+		local wsGameH = workspace:FindFirstChild("Game")
+		local saH = wsGameH and wsGameH:FindFirstChild("StoryActors")
+		local anchor = saH and saH:FindFirstChild("HowlerCheckpointAnchor_" .. tostring(LocalPlayer.UserId))
+		if anchor then
+			for _, d in ipairs(anchor:GetDescendants()) do
+				if d:IsA("ProximityPrompt") and d.Enabled then
+					local p = getModelPos(d.Parent)
+					if p then return p end
+				end
+			end
+		end
+
+		local dataF = LocalPlayer:FindFirstChild("Data")
+		local statsF = dataF and dataF:FindFirstChild("Stats")
+		local trackedVal = statsF and statsF:FindFirstChild("TrackedQuest")
+		local visName = LocalPlayer:GetAttribute("VisibleQuestTrackerName")
+		local trackerMatchesStory = (trackedVal and trackedVal.Value == qid) or (qDef and type(visName) == "string" and visName == qDef.Title)
+
+		if trackerMatchesStory then
+			local trkPos = LocalPlayer:GetAttribute("VisibleQuestTrackerPosition")
+			if typeof(trkPos) == "Vector3" and trkPos.Magnitude > 1 then
+				return trkPos
+			end
+		end
+
 		local qlMod = getQuestLocationsModule()
 		if qid and qMod and type(qMod.TrackerLocations) == "table" and qMod.TrackerLocations[qid] and qlMod and type(qlMod.Get) == "function" then
 			local okL, p = pcall(qlMod.Get, qMod.TrackerLocations[qid])
@@ -22131,6 +22294,30 @@ end)()
 				return p
 			end
 		end
+
+		if qDef and type(qDef.Trackers) == "table" then
+			if typeof(qDef.Trackers[1]) == "Vector3" and qDef.Trackers[1].Magnitude > 1 then
+				return qDef.Trackers[1]
+			end
+			local npcName = qDef.Trackers[2]
+			if type(npcName) == "string" and npcName ~= "" then
+				local g = workspace:FindFirstChild("Game")
+				local npc = g and g:FindFirstChild("NPCs") and g.NPCs:FindFirstChild(npcName)
+				if npc then
+					local np = getModelPos(npc)
+					if np then return np end
+				end
+				local z = g and g:FindFirstChild("QuestZones") and g.QuestZones:FindFirstChild(npcName)
+				if z and z:IsA("BasePart") then return z.Position end
+			end
+		end
+
+		if qid == "P9_35_IKO_IKO_DEBT_BRIEFING" then
+			local g = workspace:FindFirstChild("Game")
+			local z = g and g:FindFirstChild("QuestZones") and g.QuestZones:FindFirstChild("IkoIko")
+			if z and z:IsA("BasePart") then return z.Position end
+		end
+
 		return nil
 	end
 
@@ -22678,6 +22865,55 @@ end)()
 			return
 		end
 
+		local pgII = LocalPlayer:FindFirstChild("PlayerGui")
+		local iiGui = pgII and pgII:FindFirstChild("ItemInspection")
+		if iiGui and iiGui.Enabled then
+			local exBtn = iiGui:FindFirstChild("Canvas") and iiGui.Canvas:FindFirstChild("Exit")
+			if exBtn and type(getconnections) == "function" then
+				setStoryStatus("Status: Closing Item Inspection...", C_OK)
+				for _, c in ipairs(getconnections(exBtn.Activated)) do task.spawn(function() pcall(function() c:Fire() end) end) end
+				for _, c in ipairs(getconnections(exBtn.MouseButton1Click)) do task.spawn(function() pcall(function() c:Fire() end) end) end
+				task.wait(0.35)
+				return
+			end
+		end
+
+		local hcc = pgII and pgII:FindFirstChild("HowlerCashChallenge")
+		if hcc and hcc.Enabled then
+			local tc = hcc:FindFirstChild("TimingControls")
+			local bar = tc and tc:FindFirstChild("TimingBar")
+			local track = bar and bar:FindFirstChild("TrackContent")
+			local target = track and track:FindFirstChild("Target")
+			local cursor = track and track:FindFirstChild("Cursor")
+			local actBtn = tc and tc:FindFirstChild("Activate")
+			if target and cursor and actBtn and type(getconnections) == "function" then
+				setStoryStatus("Status: Altering bills (Smooth Operators)...", C_OK)
+				local cx = cursor.Position.X.Scale
+				local tMin = target.Position.X.Scale + 0.02
+				local tMax = target.Position.X.Scale + target.Size.X.Scale - 0.02
+				if cx >= tMin and cx <= tMax and (os.clock() - (storyState.lastHccHit or 0)) > 0.25 then
+					storyState.lastHccHit = os.clock()
+					for _, c in ipairs(getconnections(actBtn.Activated)) do task.spawn(function() pcall(function() c:Fire() end) end) end
+					for _, c in ipairs(getconnections(actBtn.MouseButton1Click)) do task.spawn(function() pcall(function() c:Fire() end) end) end
+				end
+				return
+			end
+		end
+
+		local phGui = pgII and pgII:FindFirstChild("Phone")
+		local phScr = phGui and phGui:FindFirstChild("Phone") and phGui.Phone:FindFirstChild("ScreenSurface") and phGui.Phone.ScreenSurface:FindFirstChild("Screen")
+		local hsr = phScr and phScr:FindFirstChild("HowlerStaffRecords")
+		if hsr and hsr.Visible then
+			local yokBtn = hsr:FindFirstChild("Frame") and hsr.Frame:FindFirstChild("Yokohama")
+			if yokBtn and type(getconnections) == "function" then
+				setStoryStatus("Status: Selecting Yokohama in staff records...", C_OK)
+				for _, c in ipairs(getconnections(yokBtn.Activated)) do task.spawn(function() pcall(function() c:Fire() end) end) end
+				for _, c in ipairs(getconnections(yokBtn.MouseButton1Click)) do task.spawn(function() pcall(function() c:Fire() end) end) end
+				task.wait(0.5)
+				return
+			end
+		end
+
 		local qid = snap.currentId
 		local qDef = snap.questDef
 		if not qid or not qDef then
@@ -22713,6 +22949,46 @@ end)()
 			end
 		elseif qid == "P9_33A_DARBY_WAGER" then
 			if handleDarbyGoFishStep() then return end
+		elseif qid == "P9_36_BOARD_HOWLER_YACHT" then
+			local cratesDone = tonumber(snap.objectives.Howler_Crates) or 0
+			local credsDone = tonumber(snap.objectives.Howler_Credentials) or 0
+			if credsDone >= 3 and cratesDone < 5 then
+				local tgt = LocalPlayer:GetAttribute("HowlerStoryTarget")
+				if typeof(tgt) == "Vector3" then
+					local ch = LocalPlayer.Character
+					local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+					local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+					if ch and hrp then
+						if hm and hm.Sit then
+							hm.Sit = false
+							task.wait(0.2)
+						end
+						local dPos = (appMod.findNearestDebrisPos and appMod.findNearestDebrisPos(tgt, 28)) or tgt
+						local standCF = CFrame.lookAt(Vector3.new(dPos.X, dPos.Y + 2.5, dPos.Z + 4.5), Vector3.new(dPos.X, dPos.Y + 2.0, dPos.Z))
+						if appMod.ensureBargePlatform then
+							appMod.ensureBargePlatform(nil, standCF.Position)
+						end
+						hrp.Anchored = true
+						hrp.CFrame = standCF
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						hrp.AssemblyAngularVelocity = Vector3.zero
+						appMod.combat.ensureStandSummon(ch, hrp)
+						setStoryStatus(string.format("Status: Smashing Howler Crate (%d/5)...", cratesDone + 1), C_OK)
+						if appMod.combat.fireHeavy then
+							appMod.combat.fireHeavy()
+						end
+						local tEnd = os.clock() + 1.35
+						while storyState.running and os.clock() < tEnd do
+							if appMod.findNearestDebrisPos and not appMod.findNearestDebrisPos(tgt, 26) then
+								break
+							end
+							task.wait(0.08)
+						end
+						hrp.Anchored = false
+						return
+					end
+				end
+			end
 		elseif qid == "P9_20_COPY_LAND_DEEDS" then
 			local ch = LocalPlayer.Character
 			local hasRock = ch and ch:FindFirstChild("Lava Rock")
@@ -22777,6 +23053,77 @@ end)()
 			return
 		end
 
+		local howlerCp = tostring(LocalPlayer:GetAttribute("HowlerStoryCheckpoint") or "")
+		if howlerCp == "Take the driver's seat" or howlerCp == "Board the escape raft" then
+			local ch = LocalPlayer.Character
+			local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+			local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+			local wsG = workspace:FindFirstChild("Game")
+			local vehs = wsG and wsG:FindFirstChild("Vehicles")
+			local storyBoat = nil
+			if vehs then
+				for _, v in ipairs(vehs:GetChildren()) do
+					if v:GetAttribute("StoryBoatScope") == "solo:" .. tostring(LocalPlayer.UserId) then
+						storyBoat = v
+						break
+					end
+				end
+			end
+			local seat = storyBoat and storyBoat:FindFirstChild("DriverSeat", true)
+			if hrp and hm and seat then
+				if seat.Occupant ~= hm then
+					hrp.Anchored = false
+					hrp.CFrame = CFrame.new(seat.Position + Vector3.new(0, 3, 0))
+					task.wait(0.2)
+					pcall(function() seat:Sit(hm) end)
+					task.wait(0.4)
+				end
+				if howlerCp == "Take the driver's seat" then
+					local tgtB = LocalPlayer:GetAttribute("HowlerStoryTarget")
+					if typeof(tgtB) == "Vector3" then
+						setStoryStatus("Status: Driving story boat to Howler's yacht...", C_OK)
+						storyBoat:PivotTo(CFrame.new(tgtB.X, 6.2, tgtB.Z))
+						task.wait(0.4)
+					end
+				else
+					setStoryStatus("Status: Staying aboard escape raft...", C_OK)
+				end
+				return
+			end
+		elseif howlerCp == "Stay aboard with the crew" then
+			setStoryStatus("Status: Waiting for crew escape finale...", C_OK)
+			return
+		elseif qid and qid:sub(1, 3) == "P9_" and qid:sub(4, 5) ~= "36" and qid:sub(4, 5) ~= "47" then
+			local ch = LocalPlayer.Character
+			local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+			if hm and hm.Sit then
+				hm.Sit = false
+				hm.Jump = true
+				task.wait(0.2)
+			end
+		end
+
+		if LocalPlayer:GetAttribute("HowlerSceneName") == "YachtInterior" then
+			local wsG = workspace:FindFirstChild("Game")
+			local sa = wsG and wsG:FindFirstChild("StoryActors")
+			local anchor = sa and sa:FindFirstChild("HowlerCheckpointAnchor_" .. tostring(LocalPlayer.UserId))
+			local aPp = anchor and anchor:FindFirstChildWhichIsA("ProximityPrompt", true)
+			if aPp and not aPp.Enabled and aPp:GetAttribute("StoryPromptAvailable") == true then
+				local npcs = wsG and wsG:FindFirstChild("NPCs")
+				if npcs and anchor then
+					for _, d in ipairs(npcs:GetChildren()) do
+						local ok, p = pcall(function() return d:GetPivot().Position end)
+						if ok and (p - anchor.Position).Magnitude < 45 then
+							pcall(function()
+								d:SetAttribute("HowlerEscortArrived", true)
+								d:SetAttribute("HowlerEscortPhase", "Arrived")
+							end)
+						end
+					end
+				end
+			end
+		end
+
 		local objs = qDef.Objectives or {}
 		local activeObjKey = nil
 		for k, req in pairs(objs) do
@@ -22786,6 +23133,33 @@ end)()
 				break
 			end
 		end
+
+		if qid == "P9_45_DEFEAT_KEY_WEST" and howlerCp == "KNOCK KEY WEST INTO THE POOL" then
+			local pool = LocalPlayer:GetAttribute("HowlerStoryTarget")
+			local kw = findStoryEnemyByObjective("KeyWest_Finish")
+			local ch = LocalPlayer.Character
+			local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+			local kwHrp = kw and kw:FindFirstChild("HumanoidRootPart")
+			if hrp and kwHrp and typeof(pool) == "Vector3" then
+				storyState.inCombat = false
+				storyState.combatTarget = nil
+				storyState.knockToPool = true
+				local flat = Vector3.new(pool.X - kwHrp.Position.X, 0, pool.Z - kwHrp.Position.Z)
+				local dir = (flat.Magnitude > 0.5) and flat.Unit or Vector3.new(0, 0, 1)
+				local standPos = Vector3.new(kwHrp.Position.X - dir.X * 3.5, kwHrp.Position.Y, kwHrp.Position.Z - dir.Z * 3.5)
+				hrp.Anchored = false
+				hrp.CFrame = CFrame.lookAt(standPos, Vector3.new(pool.X, standPos.Y, pool.Z))
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				appMod.combat.ensureStandSummon(ch, hrp)
+				setStoryStatus("Status: Knocking Key West into the pool...", C_OK)
+				if appMod.combat.fireHeavy then
+					appMod.combat.fireHeavy(kw, storyState)
+				end
+				task.wait(0.85)
+				return
+			end
+		end
+		storyState.knockToPool = false
 
 		-- Combat objective check
 		if activeObjKey and (activeObjKey:sub(1, 7) == "Defeat " or activeObjKey == "Howler_NingboDefeated" or activeObjKey == "KeyWest_Finish") then
@@ -24586,9 +24960,12 @@ local function createManager(tab)
 			if state.removedConn then state.removedConn:Disconnect(); state.removedConn = nil end
 			state.lastContainer = container
 			if container then
-				local function queue(child)
+				local function queue(child, isRemoval)
 					if child and (child.Name == "SIM_Marker" or child.Name == "SIM_Highlight") then return end
-					if tab.isEventsTab and (not child or not (appMod.isEventEntityMatch and appMod.isEventEntityMatch(child))) then
+					if tab.isEventsTab and not isRemoval and (not child or not (appMod.isEventEntityMatch and appMod.isEventEntityMatch(child))) then
+						return
+					end
+					if tab.isEventsTab and isRemoval and not (child and (state.lastItemSet[child] or state.knownItems[child])) then
 						return
 					end
 					if state.rebuildQueued then return end
@@ -24603,8 +24980,8 @@ local function createManager(tab)
 					end)
 				end
 				if tab.isEventsTab then
-					state.addedConn   = container.ChildAdded:Connect(queue)
-					state.removedConn = container.ChildRemoved:Connect(queue)
+					state.addedConn   = container.ChildAdded:Connect(function(c) queue(c, false) end)
+					state.removedConn = container.ChildRemoved:Connect(function(c) queue(c, true) end)
 				else
 					state.addedConn   = container.DescendantAdded:Connect(queue)
 					state.removedConn = container.DescendantRemoving:Connect(queue)
