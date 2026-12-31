@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v156 + SBR v57)
+-- Stand Out • Merged Universal Script (Main Game v158 + SBR v57)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -7561,7 +7561,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v156"
+_G.StandOut_Version = "v158"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -20383,18 +20383,31 @@ end)()
 		eventsState.latchDistance = savedDist
 	end
 
-	local function hasSnowballQuestActive()
+	local function getSnowballQuestState()
+		-- Returns: hasQuest (bool), needsKills (bool), isDone (bool)
 		local qg = PlayerGui:FindFirstChild("Quests")
-		if not qg then return false end
+		if not qg then return false, false, false end
+		local hasQ = false
+		local isDone = false
 		for _, d in ipairs(qg:GetDescendants()) do
 			if d:IsA("TextLabel") and d.Visible then
-				local tl = string.lower(tostring(d.Text or ""))
+				local raw = tostring(d.Text or "")
+				local tl = string.lower(raw)
 				if tl:find("snowman", 1, true) or tl:find("snowmen", 1, true) or tl:find("snowball", 1, true) then
-					return true
+					hasQ = true
+					local cur, tot = raw:match("(%d+)%s*/%s*(%d+)")
+					if cur and tot and tonumber(cur) >= tonumber(tot) then
+						isDone = true
+					end
 				end
 			end
 		end
-		return false
+		return hasQ, (hasQ and not isDone), isDone
+	end
+
+	local function hasSnowballQuestActive()
+		local hasQ = getSnowballQuestState()
+		return hasQ
 	end
 
 	local function tryGrabSnowballQuestIfNeeded(hrp)
@@ -20454,18 +20467,18 @@ end)()
 							return def, "pickup", item, pp, pos
 						end
 					elseif id == "evil_snowmen" then
-						-- Evil Snowmen is strictly lowest priority: only runs when no boss/presents/piles exist
-						local qActive = hasSnowballQuestActive()
-						local onQuestCd = (not qActive) and (os.clock() < (eventsState.snowQuestCooldownUntil or 0))
+						-- Evil Snowmen is strictly lowest priority:
+						--  * Yard snowmen (QuestKillTag == "YardSnowman_Defeat") are ONLY fought if Snowball Fight quest actively needs kills (< 8/8).
+						--  * Roaming snowstorm snowmen (QuestKillTag == "") are fought during snowstorms/blizzards even if quest is done or on CD.
+						local _, needsKills, _ = getSnowballQuestState()
 						local stormActive = isSnowstormActive() or hasSnowstormEvilSnowman(def)
-						if qActive or stormActive then
-							local model, tHrp, tHum = pickActiveEventTarget(def, onQuestCd and stormActive)
+						if needsKills then
+							local model, tHrp, tHum = pickActiveEventTarget(def, false)
 							if model and tHrp and tHum then
 								return def, "combat", model, tHrp, tHum
 							end
-						elseif not onQuestCd then
-							-- Quest not on CD and not active yet: let tryGrabSnowballQuestIfNeeded grab it
-							local model, tHrp, tHum = pickActiveEventTarget(def, false)
+						elseif stormActive then
+							local model, tHrp, tHum = pickActiveEventTarget(def, true)
 							if model and tHrp and tHum then
 								return def, "combat", model, tHrp, tHum
 							end
@@ -20502,7 +20515,8 @@ end)()
 		if not activeDef or activeDef.isPickupFarm then return end
 		if appMod.combat.isStandSummoned and not appMod.combat.isStandSummoned(char) then return end
 
-		local targetModel, tHrp, tHum = pickActiveEventTarget(activeDef, false)
+		local _, needsKills, _ = getSnowballQuestState()
+		local targetModel, tHrp, tHum = pickActiveEventTarget(activeDef, (activeDef.id == "evil_snowmen") and (not needsKills))
 		if not targetModel or not tHrp or not tHum then return end
 
 		eventsState.latchMode = activeDef.latchMode or "Below (Face Up)"
@@ -24060,16 +24074,26 @@ end)()
 			end
 		end
 
+		local hmCheck = ch:FindFirstChildOfClass("Humanoid")
+		local wantSeatNow = (type(activeObjKey) == "string" and (activeObjKey:find("Seat", 1, true) ~= nil or string.lower(activeObjKey):find("sit", 1, true) ~= nil))
+		if wantSeatNow and hmCheck and hmCheck.SeatPart and (hmCheck.SeatPart.Position - tgtPos).Magnitude < 15 then
+			setStoryStatus("Status: Seated (" .. tostring(qDef.Title) .. ")...", C_OK)
+			return
+		end
+
 		local pp = findNearestPromptNear(tgtPos, 32, activeObjKey)
 		if pp then
 			local ppPos = getModelPos(pp.Parent)
 			if ppPos and (hrp.Position - ppPos).Magnitude > 8 then
-				teleportToPosition(ppPos)
+				teleportToPosition(ppPos + Vector3.new(0, 2.2, 0))
 				task.wait(0.2)
 			end
 			storyState.promptCooldowns[pp] = os.clock() + 3.0
 			setStoryStatus("Status: Interacting (" .. tostring(pp.ActionText ~= "" and pp.ActionText or pp.Name) .. ")", C_OK)
 			firePromptObj(pp)
+			if wantSeatNow and hmCheck and not hmCheck.SeatPart and pp.Parent and pp.Parent:IsA("Seat") then
+				pcall(function() pp.Parent:Sit(hmCheck) end)
+			end
 		else
 			local hm = ch:FindFirstChildOfClass("Humanoid")
 			if hm then
