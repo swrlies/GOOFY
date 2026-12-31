@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v150 + SBR v56)
+-- Stand Out • Merged Universal Script (Main Game v154 + SBR v56)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -7520,7 +7520,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v150"
+_G.StandOut_Version = "v154"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -12360,6 +12360,40 @@ end)()
 			LastSync = os.clock(),
 		}
 		emitStorageChanged()
+		if appMod.saveHeyYaAutoConfig then
+			pcall(appMod.saveHeyYaAutoConfig)
+		end
+	end
+
+	appMod.exportStandStorageCache = function()
+		if not cachedState then return nil end
+		return {
+			Tokens = cachedState.Tokens,
+			Unlocked = cachedState.Unlocked,
+			Out = cachedState.Out,
+		}
+	end
+
+	appMod.hydrateStandStorageCache = function(saved)
+		if type(saved) ~= "table" or type(saved.Tokens) ~= "table" then return false end
+		if cachedState then return false end
+		local cleanTokens, cleanUnlocked, cleanOut = {}, {}, {}
+		local count = math.max(#saved.Tokens, type(saved.Unlocked) == "table" and #saved.Unlocked or 0, 6)
+		for i = 1, count do
+			cleanTokens[i] = tostring(saved.Tokens[i] or "")
+			cleanUnlocked[i] = type(saved.Unlocked) == "table" and (saved.Unlocked[i] == true) or false
+			cleanOut[i] = type(saved.Out) == "table" and (saved.Out[i] == true) or false
+		end
+		cachedState = {
+			Stand = getCurrentStandName(),
+			Tokens = cleanTokens,
+			Unlocked = cleanUnlocked,
+			Out = cleanOut,
+			LastSync = 0,
+		}
+		storageStatusText = "Loaded cached stands (Sync to refresh)"
+		emitStorageChanged()
+		return true
 	end
 
 	local function computeSlotAction(unlocked, tokenStand, curStand, isOut)
@@ -15218,26 +15252,32 @@ appMod.buildMiscBody = function(tab, parentFrame)
 
 	configControls.autoBuildLuck = buildToggle(heyYaBody, "Auto Build Luck", 172, false, function(state)
 		if appMod.toggleAutoBuildLuck then appMod.toggleAutoBuildLuck(state) end
+		if appMod.saveHeyYaAutoConfig then appMod.saveHeyYaAutoConfig() end
 	end, true)
 
 	configControls.autoPremonitionMax = buildToggle(heyYaBody, "Auto Premonition at Max Luck", 208, false, function(state)
 		if appMod.toggleAutoPremonitionMax then appMod.toggleAutoPremonitionMax(state) end
+		if appMod.saveHeyYaAutoConfig then appMod.saveHeyYaAutoConfig() end
 	end, true)
 
 	configControls.autoRebuildLuckOut = buildToggle(heyYaBody, "Auto Rebuild Luck When Out", 244, false, function(state)
 		if appMod.toggleAutoRebuildLuckOut then appMod.toggleAutoRebuildLuckOut(state) end
+		if appMod.saveHeyYaAutoConfig then appMod.saveHeyYaAutoConfig() end
 	end, true)
 
 	configControls.safeTapGuard = buildToggle(heyYaBody, "Block Accidental Tap", 280, true, function(state)
 		if appMod.toggleSafeTapGuard then appMod.toggleSafeTapGuard(state) end
+		if appMod.saveHeyYaAutoConfig then appMod.saveHeyYaAutoConfig() end
 	end, true)
 
 	configControls.autoWhispers = buildToggle(heyYaBody, "Auto Whispers (Every 5s)", 316, false, function(state)
 		if appMod.toggleAutoWhispers then appMod.toggleAutoWhispers(state) end
+		if appMod.saveHeyYaAutoConfig then appMod.saveHeyYaAutoConfig() end
 	end, true)
 
 	configControls.autoLuckyObs = buildToggle(heyYaBody, "Auto Lucky Observation", 352, false, function(state)
 		if appMod.toggleAutoLuckyObs then appMod.toggleAutoLuckyObs(state) end
+		if appMod.saveHeyYaAutoConfig then appMod.saveHeyYaAutoConfig() end
 	end, true)
 
 	local lblActionsSec = Instance.new("TextLabel")
@@ -15416,12 +15456,21 @@ appMod.buildMiscBody = function(tab, parentFrame)
 		end,
 	}
 
+	local origSetSelectedPilotUser = setSelectedPilotUser
+	setSelectedPilotUser = function(name, fireCb)
+		origSetSelectedPilotUser(name, fireCb)
+		if fireCb ~= false and appMod.saveHeyYaAutoConfig then
+			appMod.saveHeyYaAutoConfig()
+		end
+	end
+
 	configControls.autoPilotTarget = buildToggle(heyYaBody, "Auto Pilot to Selected User", 470, false, function(state)
 		if appMod.togglePilotTarget then appMod.togglePilotTarget(state) end
 	end, true)
 
 	configControls.pilotUseJumpBoost = buildToggle(heyYaBody, "Pilot Jump Boost", 506, true, function(state)
 		if appMod.togglePilotJumpBoost then appMod.togglePilotJumpBoost(state) end
+		if appMod.saveHeyYaAutoConfig then appMod.saveHeyYaAutoConfig() end
 	end, true)
 
 	local pilotStatusLbl = Instance.new("TextLabel")
@@ -18766,13 +18815,15 @@ local function buildDynamicLightPayload(char, token, standObj, iter)
 
 	local comboLen = (pInfo and type(pInfo.SwingActiveTimes) == "table" and #pInfo.SwingActiveTimes) or 4
 	if comboLen < 1 then comboLen = 4 end
-	-- Loop non-finisher swings continuously to avoid 1.0s M1Cooldown finisher lockout & knockback
-	local loopLen = (comboLen > 1) and (comboLen - 1) or 1
-	local safeIter = ((iter - 1) % loopLen) + 1
+	-- Use the FULL combo string (1..comboLen) with Finisher=false/HeavyHit=false (no ragdoll on NPCs),
+	-- and report completedCombo + M1Cooldown so the caller respects the server's combo reset window!
+	local safeIter = ((iter - 1) % comboLen) + 1
 	if pInfo and ((pInfo.LightExtraHits and pInfo.LightExtraHits[safeIter])
 		or (pInfo.SpecialSwings and pInfo.SpecialSwings[1] == safeIter)) then
 		safeIter = 1
 	end
+	local completedCombo = (safeIter >= comboLen)
+	local m1Cooldown = (pInfo and tonumber(pInfo.M1Cooldown)) or 1.0
 
 	local mult = 1
 	if okU and type(Utility) == "table" and type(Utility.getAttackTimeMultiplier) == "function" then
@@ -18801,7 +18852,7 @@ local function buildDynamicLightPayload(char, token, standObj, iter)
 
 	local animId = resolveCachedLightAnimId(animName, profile, safeIter)
 	local actorModel = useStand and (standObj or getStandActorModel()) or char
-	local isFinisher = (comboLen == 1)
+	local isFinisher = (safeIter == comboLen)
 	local lightHitEvents = pInfo and pInfo.LightHitEvents and pInfo.LightHitEvents[safeIter]
 
 	local animLen = math.max(0.28, at1 + len1 + 0.04)
@@ -18814,9 +18865,9 @@ local function buildDynamicLightPayload(char, token, standObj, iter)
 		}
 	end
 
-	local nextIter = (safeIter % loopLen) + 1
-	local freeAfter = at1 + len1 + tail * 0.25
-	local swingStepDelay = math.max(0.22, at1 + len1 + tail * 0.30)
+	local nextIter = completedCombo and 1 or (safeIter + 1)
+	local freeAfter = (at1 + len1) + 0.0167
+	local swingStepDelay = math.max(0.24, at1 + len1 + tail + 0.04)
 	return {
 		Heavy = false,
 		Size = size1,
@@ -18846,7 +18897,25 @@ local function buildDynamicLightPayload(char, token, standObj, iter)
 			},
 		},
 		Token = token,
-	}, nextIter, swingStepDelay
+	}, nextIter, swingStepDelay, completedCombo, m1Cooldown
+end
+
+local serverLightComboCdUntil = 0
+local serverLightResetSeq = 0
+do
+	local mods = ReplicatedStorage:FindFirstChild("Modules")
+	local smas = mods and mods:FindFirstChild("ServerMeleeAnimSync")
+	local smRem = smas and smas:FindFirstChild("Remote")
+	if smRem and smRem:IsA("RemoteEvent") then
+		smRem.OnClientEvent:Connect(function(ev, step)
+			if not isInstanceAlive() then return end
+			if ev == "LightComboReset" then
+				serverLightResetSeq += 1
+				local cd = (type(step) == "number" and step > 0) and step or 1.0
+				serverLightComboCdUntil = math.max(serverLightComboCdUntil, os.clock() + cd + 0.05)
+			end
+		end)
+	end
 end
 
 local function fireLightSwing(targetModel, stateObj)
@@ -18870,8 +18939,11 @@ local function fireLightSwing(targetModel, stateObj)
 			rawset(u69, "serverMeleePending", pend)
 		end
 
-		local payload, nextIter, releaseDelay = buildDynamicLightPayload(char, nextToken, standObj, st.swingIter or 1)
+		local payload, nextIter, releaseDelay, completedCombo, m1Cooldown = buildDynamicLightPayload(char, nextToken, standObj, st.swingIter or 1)
 		st.swingIter = nextIter
+		if completedCombo then
+			st.lightComboCdUntil = os.clock() + (m1Cooldown or 1.0) + 0.05
+		end
 
 		local tHrp = targetModel and targetModel:FindFirstChild("HumanoidRootPart")
 		local targetCF = tHrp and tHrp.CFrame or (hrp.CFrame * CFrame.new(0, 0, -4))
@@ -19011,6 +19083,51 @@ local function setCharacterNoclipState(st, char, enabled)
 	end
 end
 
+local cachedReachKey, cachedReachVal = nil, 7.0
+local function getMaxM1ReachForChar(char)
+	local standName = getEquippedStandName()
+	local data = LocalPlayer:FindFirstChild("Data")
+	local wov = data and data:FindFirstChild("WeaponOverride")
+	local wv  = data and data:FindFirstChild("Weapon")
+	local weaponName = (wov and wov.Value ~= "" and wov.Value) or (wv and wv.Value ~= "" and wv.Value) or "Fists"
+	local summoned = (char and char:GetAttribute("Summoned") == true)
+	local key = standName .. "|" .. weaponName .. "|" .. tostring(summoned)
+	if cachedReachKey == key and cachedReachVal then
+		return cachedReachVal
+	end
+	local Weapons, Stands = getCombatModules()
+	local sDef = (Stands and type(Stands) == "table" and standName ~= "" and Stands.GetDefinition)
+		and Stands:GetDefinition(char, standName) or nil
+	local useStand = (standName ~= "" and summoned and sDef ~= nil and not sDef.NoStandM1)
+	local combatName = (Weapons and type(Weapons) == "table" and sDef and Weapons.GetStandCombatName)
+		and Weapons:GetStandCombatName(standName, sDef) or weaponName
+	local profile = useStand and combatName or weaponName
+	local pInfo = (Weapons and type(Weapons) == "table" and type(Weapons.weaponInfo) == "table")
+		and (Weapons.weaponInfo[profile] or Weapons.weaponInfo[weaponName] or Weapons.weaponInfo.Fists) or nil
+	local minReach = math.huge
+	if pInfo and type(pInfo.M1Hitbox) == "table" then
+		for i = 1, 4 do
+			local sz = pInfo.M1Hitbox[i]
+			if typeof(sz) == "Vector3" then
+				local off = (type(pInfo.M1HitboxOffsets) == "table" and pInfo.M1HitboxOffsets[i]) or CFrame.new(0, 0, -sz.Z / 2)
+				local adjSz, adjOff = sz, off
+				if useStand and type(Weapons.StandHitbox) == "function" then
+					local okSH, a, b = pcall(Weapons.StandHitbox, Weapons, sz, off, false, sDef and sDef.StandM1MinBack)
+					if okSH and typeof(a) == "Vector3" and typeof(b) == "CFrame" then
+						adjSz, adjOff = a, b
+					end
+				end
+				local reach = (-adjOff.Z) + (adjSz.Z / 2)
+				if reach < minReach then minReach = reach end
+			end
+		end
+	end
+	if minReach == math.huge then minReach = 5.0 end
+	cachedReachKey = key
+	cachedReachVal = minReach
+	return minReach
+end
+
 local function applyCharacterLatchCFrame(st, char, hrp, tCF)
 	local flatLook = Vector3.new(tCF.LookVector.X, 0, tCF.LookVector.Z)
 	if flatLook.Magnitude < 0.05 then
@@ -19021,6 +19138,10 @@ local function applyCharacterLatchCFrame(st, char, hrp, tCF)
 
 	local offset = math.clamp(tonumber(st.latchDistance) or 4.5, 1.5, 10)
 	local mode = st.latchMode or "Behind"
+	if mode == "Below (Face Up)" or mode == "Above (Face Down)" then
+		local maxReach = getMaxM1ReachForChar(char)
+		offset = math.clamp(math.min(offset, math.max(2.5, maxReach - 0.45)), 1.5, 10)
+	end
 	st.lastTargetY = tCF.Position.Y
 
 	if hrp.Anchored and not autoCollectState.busyBarge then
@@ -19111,6 +19232,14 @@ local function runComboCombatStep(st, char, hrp, targetModel, tHrp)
 	local skillBusy = data and data:FindFirstChild("SkillActive") and data.SkillActive.Value == true
 	local isStunned = (char:GetAttribute("Stunned") == true)
 
+	-- Respect server-pushed LightComboReset immediately so M1s stay synced with server
+	if st.seenLightResetSeq ~= serverLightResetSeq then
+		st.seenLightResetSeq = serverLightResetSeq
+		st.swingIter = 1
+		st.m1ComboCount = 0
+		st.lightComboCdUntil = math.max(st.lightComboCdUntil or 0, serverLightComboCdUntil)
+	end
+
 	-- Reset combo state cleanly when switching targets
 	if st.lastCombatTarget ~= targetModel then
 		st.lastCombatTarget = targetModel
@@ -19160,14 +19289,15 @@ local function runComboCombatStep(st, char, hrp, targetModel, tHrp)
 		return false
 	end
 
+	local m1Ready = (now >= math.max(st.lightComboCdUntil or 0, serverLightComboCdUntil))
 	local nReq = math.max(0, math.floor(tonumber(st.m1BeforeMove) or 0))
-	local needBuildM1 = st.autoLight and (nReq > 0) and ((st.m1ComboCount or 0) < nReq)
+	local needBuildM1 = st.autoLight and m1Ready and (nReq > 0) and ((st.m1ComboCount or 0) < nReq)
 
 	if needBuildM1 then
 		st.lastLightAt = now
 		st.m1ComboCount = (st.m1ComboCount or 0) + 1
 		local _, lightDur = fireLightSwing(targetModel, st)
-		st.attackBusyUntil = now + (lightDur or 0.34)
+		st.attackBusyUntil = now + (lightDur or 0.46)
 		return true
 	end
 
@@ -19226,11 +19356,11 @@ local function runComboCombatStep(st, char, hrp, targetModel, tHrp)
 		local _, heavyDur = fireHeavySwing(targetModel, st)
 		st.attackBusyUntil = now + (heavyDur or 0.62)
 		return true
-	elseif st.autoLight then
+	elseif st.autoLight and m1Ready then
 		st.lastLightAt = now
 		st.m1ComboCount = (st.m1ComboCount or 0) + 1
 		local _, lightDur = fireLightSwing(targetModel, st)
-		st.attackBusyUntil = now + (lightDur or 0.24)
+		st.attackBusyUntil = now + (lightDur or 0.46)
 		return true
 	end
 
@@ -24415,7 +24545,8 @@ local function applyConfigTable(cfg)
 		if configControls.pilotTargetUser and m.pilotTargetUser ~= nil then configControls.pilotTargetUser.setValue(m.pilotTargetUser) end
 		if configControls.pilotUseJumpBoost and m.pilotUseJumpBoost ~= nil then configControls.pilotUseJumpBoost.setState(m.pilotUseJumpBoost ~= false) end
 		if configControls.pilotUseJumpBoost and m.pilotUseJumpBoostKey ~= nil then configControls.pilotUseJumpBoost.setKeybind(m.pilotUseJumpBoostKey) end
-		if configControls.autoPilotTarget and m.autoPilotTarget ~= nil then configControls.autoPilotTarget.setState(m.autoPilotTarget == true) end
+		-- Never auto-enable pilot targeting on load (keeps saved username & keybind only)
+		if configControls.autoPilotTarget then configControls.autoPilotTarget.setState(false) end
 		if configControls.autoPilotTarget and m.autoPilotTargetKey ~= nil then configControls.autoPilotTarget.setKeybind(m.autoPilotTargetKey) end
 	end
 
@@ -24652,6 +24783,93 @@ appMod.autoLoadConfig = function()
 		configTabRef.status.TextColor3 = C_OK
 	end
 	return ok
+end
+
+-- SBR-style automatic persistence for Hey Ya! settings & previously loaded stands (tiny ~300B JSON)
+local HEYYA_AUTO_DIR = "StandOut_Configs"
+local HEYYA_AUTO_PATH = HEYYA_AUTO_DIR .. "/heyya_config.json"
+local heyYaAutoLoading = false
+
+local function readHeyYaAutoTable()
+	if typeof(isfile) ~= "function" or typeof(readfile) ~= "function" then return nil end
+	local okEx, ex = pcall(isfile, HEYYA_AUTO_PATH)
+	if not (okEx and ex) then return nil end
+	local okR, raw = pcall(readfile, HEYYA_AUTO_PATH)
+	if not okR or type(raw) ~= "string" then return nil end
+	local okD, dec = pcall(function() return HttpService:JSONDecode(raw) end)
+	return (okD and type(dec) == "table") and dec or nil
+end
+
+appMod.saveHeyYaAutoConfig = function()
+	if heyYaAutoLoading then return end
+	if typeof(isfolder) ~= "function" or typeof(makefolder) ~= "function" or typeof(writefile) ~= "function" then return end
+	pcall(function()
+		if not isfolder(HEYYA_AUTO_DIR) then makefolder(HEYYA_AUTO_DIR) end
+	end)
+	local existing = readHeyYaAutoTable() or {}
+	local standsByUser = type(existing.standsByUser) == "table" and existing.standsByUser or {}
+	local uid = tostring(LocalPlayer.UserId)
+	local curStands = appMod.exportStandStorageCache and appMod.exportStandStorageCache() or nil
+	if curStands then
+		standsByUser[uid] = curStands
+	end
+	local payload = {
+		autoBuildLuck         = configControls.autoBuildLuck and configControls.autoBuildLuck.getState() or false,
+		autoBuildLuckKey      = configControls.autoBuildLuck and configControls.autoBuildLuck.getKeybind and configControls.autoBuildLuck.getKeybind() or nil,
+		autoPremonitionMax    = configControls.autoPremonitionMax and configControls.autoPremonitionMax.getState() or false,
+		autoPremonitionMaxKey = configControls.autoPremonitionMax and configControls.autoPremonitionMax.getKeybind and configControls.autoPremonitionMax.getKeybind() or nil,
+		autoRebuildLuckOut    = configControls.autoRebuildLuckOut and configControls.autoRebuildLuckOut.getState() or false,
+		autoRebuildLuckOutKey = configControls.autoRebuildLuckOut and configControls.autoRebuildLuckOut.getKeybind and configControls.autoRebuildLuckOut.getKeybind() or nil,
+		safeTapGuard          = configControls.safeTapGuard and configControls.safeTapGuard.getState() or true,
+		safeTapGuardKey       = configControls.safeTapGuard and configControls.safeTapGuard.getKeybind and configControls.safeTapGuard.getKeybind() or nil,
+		autoWhispers          = configControls.autoWhispers and configControls.autoWhispers.getState() or false,
+		autoWhispersKey       = configControls.autoWhispers and configControls.autoWhispers.getKeybind and configControls.autoWhispers.getKeybind() or nil,
+		autoLuckyObs          = configControls.autoLuckyObs and configControls.autoLuckyObs.getState() or false,
+		autoLuckyObsKey       = configControls.autoLuckyObs and configControls.autoLuckyObs.getKeybind and configControls.autoLuckyObs.getKeybind() or nil,
+		pilotTargetUser       = configControls.pilotTargetUser and configControls.pilotTargetUser.getValue() or "",
+		autoPilotTargetKey    = configControls.autoPilotTarget and configControls.autoPilotTarget.getKeybind and configControls.autoPilotTarget.getKeybind() or nil,
+		pilotUseJumpBoost     = configControls.pilotUseJumpBoost and configControls.pilotUseJumpBoost.getState() or true,
+		pilotUseJumpBoostKey  = configControls.pilotUseJumpBoost and configControls.pilotUseJumpBoost.getKeybind and configControls.pilotUseJumpBoost.getKeybind() or nil,
+		standsByUser          = standsByUser,
+	}
+	pcall(writefile, HEYYA_AUTO_PATH, HttpService:JSONEncode(payload))
+end
+
+appMod.loadHeyYaAutoConfig = function()
+	local data = readHeyYaAutoTable()
+	if not data then return false end
+	heyYaAutoLoading = true
+	pcall(function()
+		if configControls.autoBuildLuck and data.autoBuildLuck ~= nil then configControls.autoBuildLuck.setState(data.autoBuildLuck == true) end
+		if configControls.autoBuildLuck and configControls.autoBuildLuck.setKeybind and data.autoBuildLuckKey ~= nil then configControls.autoBuildLuck.setKeybind(data.autoBuildLuckKey) end
+		if configControls.autoPremonitionMax and data.autoPremonitionMax ~= nil then configControls.autoPremonitionMax.setState(data.autoPremonitionMax == true) end
+		if configControls.autoPremonitionMax and configControls.autoPremonitionMax.setKeybind and data.autoPremonitionMaxKey ~= nil then configControls.autoPremonitionMax.setKeybind(data.autoPremonitionMaxKey) end
+		if configControls.autoRebuildLuckOut and data.autoRebuildLuckOut ~= nil then configControls.autoRebuildLuckOut.setState(data.autoRebuildLuckOut == true) end
+		if configControls.autoRebuildLuckOut and configControls.autoRebuildLuckOut.setKeybind and data.autoRebuildLuckOutKey ~= nil then configControls.autoRebuildLuckOut.setKeybind(data.autoRebuildLuckOutKey) end
+		if configControls.safeTapGuard and data.safeTapGuard ~= nil then configControls.safeTapGuard.setState(data.safeTapGuard ~= false) end
+		if configControls.safeTapGuard and configControls.safeTapGuard.setKeybind and data.safeTapGuardKey ~= nil then configControls.safeTapGuard.setKeybind(data.safeTapGuardKey) end
+		if configControls.autoWhispers and data.autoWhispers ~= nil then configControls.autoWhispers.setState(data.autoWhispers == true) end
+		if configControls.autoWhispers and configControls.autoWhispers.setKeybind and data.autoWhispersKey ~= nil then configControls.autoWhispers.setKeybind(data.autoWhispersKey) end
+		if configControls.autoLuckyObs and data.autoLuckyObs ~= nil then configControls.autoLuckyObs.setState(data.autoLuckyObs == true) end
+		if configControls.autoLuckyObs and configControls.autoLuckyObs.setKeybind and data.autoLuckyObsKey ~= nil then configControls.autoLuckyObs.setKeybind(data.autoLuckyObsKey) end
+		if configControls.pilotTargetUser and type(data.pilotTargetUser) == "string" and data.pilotTargetUser ~= "" then
+			configControls.pilotTargetUser.setValue(data.pilotTargetUser)
+		end
+		if configControls.pilotUseJumpBoost and data.pilotUseJumpBoost ~= nil then configControls.pilotUseJumpBoost.setState(data.pilotUseJumpBoost ~= false) end
+		if configControls.pilotUseJumpBoost and configControls.pilotUseJumpBoost.setKeybind and data.pilotUseJumpBoostKey ~= nil then configControls.pilotUseJumpBoost.setKeybind(data.pilotUseJumpBoostKey) end
+		if configControls.autoPilotTarget then
+			configControls.autoPilotTarget.setState(false)
+			if configControls.autoPilotTarget.setKeybind and data.autoPilotTargetKey ~= nil then
+				configControls.autoPilotTarget.setKeybind(data.autoPilotTargetKey)
+			end
+		end
+		local uid = tostring(LocalPlayer.UserId)
+		if appMod.hydrateStandStorageCache and type(data.standsByUser) == "table" and type(data.standsByUser[uid]) == "table" then
+			appMod.hydrateStandStorageCache(data.standsByUser[uid])
+		end
+	end)
+	heyYaAutoLoading = false
+	return true
 end
 
 appMod.buildConfigsBody = function(tab, parentFrame)
@@ -26226,6 +26444,9 @@ for _, tab in ipairs(tabs) do
 end
 appMod.refreshBossMonitorUI()
 appMod.autoLoadConfig()
+if appMod.loadHeyYaAutoConfig then
+	appMod.loadHeyYaAutoConfig()
+end
 
 --=====================================================================
 -- World Event Item Webhook Notifier
