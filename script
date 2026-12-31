@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v154 + SBR v56)
+-- Stand Out • Merged Universal Script (Main Game v155 + SBR v57)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -61,7 +61,7 @@ end
 
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v56"
+_G.StandOutSBR_Version  = "v57"
 
 local function isAlive()
 	return _G.StandOutSBR_ActiveID == _INSTANCE_ID
@@ -90,12 +90,21 @@ local cfgStore
 do
 	local HttpService = game:GetService("HttpService")
 	local DIR = "StandOut_Configs"
-	local PATH = DIR .. "/sbr_config.json"
+	local uid = tostring(game:GetService("Players").LocalPlayer.UserId)
+	local PATH = DIR .. "/sbr_" .. uid .. ".json"
+	local LEGACY_PATH = DIR .. "/sbr_config.json"
 	local raw = {}
 	if type(isfile) == "function" and type(readfile) == "function" then
+		local loadPath = nil
 		local okI, exists = pcall(isfile, PATH)
 		if okI and exists then
-			local okR, txt = pcall(readfile, PATH)
+			loadPath = PATH
+		else
+			local okL, lex = pcall(isfile, LEGACY_PATH)
+			if okL and lex then loadPath = LEGACY_PATH end
+		end
+		if loadPath then
+			local okR, txt = pcall(readfile, loadPath)
 			if okR and type(txt) == "string" and txt ~= "" then
 				local okD, dec = pcall(function() return HttpService:JSONDecode(txt) end)
 				if okD and type(dec) == "table" then
@@ -103,6 +112,38 @@ do
 				end
 			end
 		end
+	end
+
+	-- Re-open GUI automatically after server teleports when Auto-Reopen is enabled
+	do
+		local tpQueued = false
+		game:GetService("Players").LocalPlayer.OnTeleport:Connect(function(tpState)
+			if not isAlive() then return end
+			if tpState == Enum.TeleportState.Started then
+				if cfgStore and cfgStore.saveNow then pcall(cfgStore.saveNow) end
+				local wantReopen = true
+				if type(isfile) == "function" and type(readfile) == "function" then
+					local okF, fex = pcall(isfile, DIR .. "/_reopen_on_tp.txt")
+					if okF and fex then
+						local okR, fraw = pcall(readfile, DIR .. "/_reopen_on_tp.txt")
+						if okR then wantReopen = (tostring(fraw):gsub("%s+", "") ~= "0") end
+					end
+				end
+				local qFn = (type(queue_on_teleport) == "function" and queue_on_teleport)
+					or (type(queueonteleport) == "function" and queueonteleport)
+					or (type(syn) == "table" and type(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
+					or nil
+				if wantReopen and not tpQueued and qFn and type(isfile) == "function" then
+					local okC, cex = pcall(isfile, DIR .. "/_autoload_script.lua")
+					if okC and cex then
+						tpQueued = true
+						pcall(qFn, 'if not game:IsLoaded() then game.Loaded:Wait() end; task.wait(0.8); if type(isfile)=="function" and type(readfile)=="function" and isfile("StandOut_Configs/_autoload_script.lua") then local f=loadstring(readfile("StandOut_Configs/_autoload_script.lua")); if type(f)=="function" then f() end end')
+					end
+				end
+			elseif tpState == Enum.TeleportState.Failed then
+				tpQueued = false
+			end
+		end)
 	end
 	if raw["_v10CarrierFix"] ~= true then
 		raw["tog:Carrier Highlights"] = false
@@ -7520,7 +7561,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v154"
+_G.StandOut_Version = "v155"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -15114,6 +15155,10 @@ appMod.buildMiscBody = function(tab, parentFrame)
 	heyYaOpenBadge.Parent = heyYaOpenBtn
 	corner(heyYaOpenBadge, 5)
 	stroke(heyYaOpenBadge, C_STROKE, 1, 0.4)
+
+	configControls.autoReopenOnTP = buildToggle(body, "Auto-Reopen on Teleport", 574, true, function(state)
+		if appMod.setAutoReopenOnTeleport then appMod.setAutoReopenOnTeleport(state) end
+	end, false)
 
 	-- Embedded Hey Ya! Sub-Panel (same parentFrame/bounds as Miscellaneous body)
 	local heyYaBody = Instance.new("ScrollingFrame")
@@ -24491,6 +24536,7 @@ local function serializeCurrentConfig()
 			autoPilotTargetKey   = configControls.autoPilotTarget and configControls.autoPilotTarget.getKeybind() or nil,
 			pilotUseJumpBoost    = configControls.pilotUseJumpBoost and configControls.pilotUseJumpBoost.getState() or true,
 			pilotUseJumpBoostKey = configControls.pilotUseJumpBoost and configControls.pilotUseJumpBoost.getKeybind() or nil,
+			autoReopenOnTP       = configControls.autoReopenOnTP and configControls.autoReopenOnTP.getState() or true,
 		},
 		bosses       = appMod.serializeBossConfig and appMod.serializeBossConfig() or nil,
 		eliminations = appMod.serializeElimConfig and appMod.serializeElimConfig() or nil,
@@ -24548,6 +24594,7 @@ local function applyConfigTable(cfg)
 		-- Never auto-enable pilot targeting on load (keeps saved username & keybind only)
 		if configControls.autoPilotTarget then configControls.autoPilotTarget.setState(false) end
 		if configControls.autoPilotTarget and m.autoPilotTargetKey ~= nil then configControls.autoPilotTarget.setKeybind(m.autoPilotTargetKey) end
+		if configControls.autoReopenOnTP and m.autoReopenOnTP ~= nil then configControls.autoReopenOnTP.setState(m.autoReopenOnTP ~= false) end
 	end
 
 	if type(cfg.bosses) == "table" and appMod.applyBossConfig then
@@ -24788,7 +24835,98 @@ end
 -- SBR-style automatic persistence for Hey Ya! settings & previously loaded stands (tiny ~300B JSON)
 local HEYYA_AUTO_DIR = "StandOut_Configs"
 local HEYYA_AUTO_PATH = HEYYA_AUTO_DIR .. "/heyya_config.json"
+local REOPEN_TP_FLAG_PATH = HEYYA_AUTO_DIR .. "/_reopen_on_tp.txt"
+local AUTOLOAD_SCRIPT_PATH = HEYYA_AUTO_DIR .. "/_autoload_script.lua"
+local MAIN_ACCOUNT_AUTO_PATH = HEYYA_AUTO_DIR .. "/main_" .. tostring(LocalPlayer.UserId) .. ".json"
+local autoReopenOnTP = true
 local heyYaAutoLoading = false
+
+local function getQueueOnTeleportFn()
+	if type(queue_on_teleport) == "function" then return queue_on_teleport end
+	if type(queueonteleport) == "function" then return queueonteleport end
+	if type(syn) == "table" and type(syn.queue_on_teleport) == "function" then return syn.queue_on_teleport end
+	return nil
+end
+
+appMod.setAutoReopenOnTeleport = function(state)
+	autoReopenOnTP = (state ~= false)
+	if typeof(isfolder) == "function" and typeof(makefolder) == "function" and typeof(writefile) == "function" then
+		pcall(function()
+			if not isfolder(HEYYA_AUTO_DIR) then makefolder(HEYYA_AUTO_DIR) end
+			writefile(REOPEN_TP_FLAG_PATH, autoReopenOnTP and "1" or "0")
+		end)
+	end
+end
+
+do
+	if typeof(isfile) == "function" and typeof(readfile) == "function" then
+		local okF, ex = pcall(isfile, REOPEN_TP_FLAG_PATH)
+		if okF and ex then
+			local okR, raw = pcall(readfile, REOPEN_TP_FLAG_PATH)
+			if okR then
+				autoReopenOnTP = (tostring(raw):gsub("%s+", "") ~= "0")
+			end
+		end
+	end
+end
+
+local lastAccountAutoJson = nil
+appMod.saveAccountAutoConfig = function()
+	if heyYaAutoLoading then return end
+	if typeof(isfolder) ~= "function" or typeof(makefolder) ~= "function" or typeof(writefile) ~= "function" then return end
+	local okEnc, encoded = pcall(function() return HttpService:JSONEncode(serializeCurrentConfig()) end)
+	if not okEnc or type(encoded) ~= "string" or encoded == lastAccountAutoJson then return end
+	lastAccountAutoJson = encoded
+	pcall(function()
+		if not isfolder(HEYYA_AUTO_DIR) then makefolder(HEYYA_AUTO_DIR) end
+		writefile(MAIN_ACCOUNT_AUTO_PATH, encoded)
+	end)
+end
+
+appMod.loadAccountAutoConfig = function()
+	if typeof(isfile) ~= "function" or typeof(readfile) ~= "function" then return false end
+	local okEx, ex = pcall(isfile, MAIN_ACCOUNT_AUTO_PATH)
+	if not (okEx and ex) then return false end
+	local okR, raw = pcall(readfile, MAIN_ACCOUNT_AUTO_PATH)
+	if not okR or type(raw) ~= "string" or raw == "" then return false end
+	local okD, dec = pcall(function() return HttpService:JSONDecode(raw) end)
+	if not (okD and type(dec) == "table") then return false end
+	heyYaAutoLoading = true
+	pcall(applyConfigTable, dec)
+	heyYaAutoLoading = false
+	lastAccountAutoJson = raw
+	return true
+end
+
+local tpQueuedForSession = false
+LocalPlayer.OnTeleport:Connect(function(tpState)
+	if not isInstanceAlive() then return end
+	if tpState == Enum.TeleportState.Started then
+		if appMod.saveAccountAutoConfig then pcall(appMod.saveAccountAutoConfig) end
+		if appMod.saveHeyYaAutoConfig then pcall(appMod.saveHeyYaAutoConfig) end
+		if autoReopenOnTP and not tpQueuedForSession then
+			local qFn = getQueueOnTeleportFn()
+			if qFn and typeof(isfile) == "function" then
+				local okHas, hasCache = pcall(isfile, AUTOLOAD_SCRIPT_PATH)
+				if okHas and hasCache then
+					tpQueuedForSession = true
+					pcall(qFn, 'if not game:IsLoaded() then game.Loaded:Wait() end; task.wait(0.8); if type(isfile)=="function" and type(readfile)=="function" and isfile("' .. AUTOLOAD_SCRIPT_PATH .. '") then local f=loadstring(readfile("' .. AUTOLOAD_SCRIPT_PATH .. '")); if type(f)=="function" then f() end end')
+				end
+			end
+		end
+	elseif tpState == Enum.TeleportState.Failed then
+		tpQueuedForSession = false
+	end
+end)
+
+task.spawn(function()
+	while task.wait(3.0) do
+		if not isInstanceAlive() then return end
+		if appMod.saveAccountAutoConfig then
+			pcall(appMod.saveAccountAutoConfig)
+		end
+	end
+end)
 
 local function readHeyYaAutoTable()
 	if typeof(isfile) ~= "function" or typeof(readfile) ~= "function" then return nil end
@@ -26443,7 +26581,13 @@ for _, tab in ipairs(tabs) do
 	end
 end
 appMod.refreshBossMonitorUI()
-appMod.autoLoadConfig()
+local hadManualAuto = appMod.autoLoadConfig()
+if not hadManualAuto and appMod.loadAccountAutoConfig then
+	appMod.loadAccountAutoConfig()
+end
+if configControls.autoReopenOnTP then
+	configControls.autoReopenOnTP.setState(autoReopenOnTP ~= false)
+end
 if appMod.loadHeyYaAutoConfig then
 	appMod.loadHeyYaAutoConfig()
 end
