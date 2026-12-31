@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v138 + SBR v37)
+-- Stand Out • Merged Universal Script (Main Game v148 + SBR v56)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -61,7 +61,7 @@ end
 
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v37"
+_G.StandOutSBR_Version  = "v56"
 
 local function isAlive()
 	return _G.StandOutSBR_ActiveID == _INSTANCE_ID
@@ -166,13 +166,14 @@ do
 				pcall(c.set, val)
 			end
 		end
-		if not cfgStore.raw._v33AutoSpeedFix then
+		if not cfgStore.raw._v56AutoSpeedFix then
+			cfgStore.raw._v56AutoSpeedFix = true
 			cfgStore.raw._v33AutoSpeedFix = true
 			cfgStore.raw._v30AutoSpeedFix = true
 			cfgStore.raw._v29AutoSpeedFix = true
 			local curSpd = tonumber(cfgStore.raw["sld:Autoplay Speed"])
-			if (not curSpd or curSpd > 160) and cfgStore.controls["sld:Autoplay Speed"] then
-				pcall(cfgStore.controls["sld:Autoplay Speed"].set, 150)
+			if (not curSpd or curSpd < 190) and cfgStore.controls["sld:Autoplay Speed"] then
+				pcall(cfgStore.controls["sld:Autoplay Speed"].set, 205)
 			end
 			if type(cfgStore.raw["sld:Max Finish Lead (s)"]) == "number" and cfgStore.raw["sld:Max Finish Lead (s)"] > 12 and cfgStore.controls["sld:Max Finish Lead (s)"] then
 				pcall(cfgStore.controls["sld:Max Finish Lead (s)"].set, 7)
@@ -437,7 +438,65 @@ do
 		end
 	end
 
+	local function getFloorY(x, refY, z, ch, mMdl)
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		local excl = {}
+		if ch then table.insert(excl, ch) end
+		if mMdl then table.insert(excl, mMdl) end
+		rp.FilterDescendantsInstances = excl
+		local startY = (refY or 0) + 18
+		local hit = workspace:Raycast(Vector3.new(x, startY, z), Vector3.new(0, -55, 0), rp)
+		return hit and hit.Position.Y or nil
+	end
+
+	local function setRigFlat(ch, flatOn)
+		if not ch then return end
+		local rootJoint = ch:FindFirstChild("LowerTorso") and ch.LowerTorso:FindFirstChild("Root")
+		if not rootJoint then
+			local rt = ch:FindFirstChild("HumanoidRootPart")
+			rootJoint = rt and rt:FindFirstChild("RootJoint")
+		end
+		if rootJoint and rootJoint:IsA("Motor6D") then
+			if flatOn then
+				if not stealthNav.origRootC0 or stealthNav.origRootJoint ~= rootJoint then
+					stealthNav.origRootJoint = rootJoint
+					stealthNav.origRootC0 = rootJoint.C0
+				end
+				rootJoint.C0 = stealthNav.origRootC0 * CFrame.Angles(math.rad(-90), 0, 0)
+			elseif stealthNav.origRootJoint == rootJoint and stealthNav.origRootC0 then
+				rootJoint.C0 = stealthNav.origRootC0
+				stealthNav.origRootJoint = nil
+				stealthNav.origRootC0 = nil
+			end
+		end
+	end
+
 	local function ensureStepConn()
+		if not stealthNav.stepConn then
+			stealthNav.stepConn = RunService.Stepped:Connect(function()
+				if not isAlive() or not stealthNav.active then return end
+				local ch = LocalPlayer.Character
+				local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+				local rt = ch and ch:FindFirstChild("HumanoidRootPart")
+				if not ch or not rt or not hm or hm.Health <= 0 then return end
+				local _, mBody = getMountedInfo(hm)
+				if not mBody and stealthNav.flatLockCF then
+					applyNoclipTree(ch)
+					hm.AutoRotate = false
+					if hm.PlatformStand then hm.PlatformStand = false end
+					rt.CFrame = stealthNav.flatLockCF
+					rt.AssemblyLinearVelocity = Vector3.zero
+					rt.AssemblyAngularVelocity = Vector3.zero
+					local anim = hm:FindFirstChildOfClass("Animator")
+					if anim then
+						for _, tr in ipairs(anim:GetPlayingAnimationTracks()) do
+							if tr.IsPlaying then tr:Stop(0) end
+						end
+					end
+				end
+			end)
+		end
 		if stealthNav.conn then return end
 		stealthNav.conn = RunService.Heartbeat:Connect(function()
 			if not isAlive() or not stealthNav.active then return end
@@ -449,32 +508,64 @@ do
 			stealthNav.mountModel = mMdl
 			stealthNav.mountBody = mBody
 			local targetPart = mBody or rt
-			ensureMovers(targetPart)
-			applyNoclipTree(ch)
-			if mMdl then
+			if mBody then
+				stealthNav.flatLockCF = nil
+				ensureMovers(targetPart)
 				applyNoclipTree(mMdl)
 				disableMountDrives(mBody)
+			else
+				if stealthNav.bv then pcall(function() stealthNav.bv:Destroy() end) stealthNav.bv = nil end
+				if stealthNav.bg then pcall(function() stealthNav.bg:Destroy() end) stealthNav.bg = nil end
+			end
+			applyNoclipTree(ch)
+			setRigFlat(ch, false)
+			if not mBody then
+				if hm.PlatformStand then hm.PlatformStand = false end
+				hm.AutoRotate = false
+				local anim = hm:FindFirstChildOfClass("Animator")
+				if anim then
+					for _, tr in ipairs(anim:GetPlayingAnimationTracks()) do
+						if tr.IsPlaying then tr:Stop(0) end
+					end
+				end
+			elseif hm.PlatformStand then
+				hm.PlatformStand = false
 			end
 			if stealthNav.holdPos then
-				local lk = flatDir(stealthNav.holdLook or targetPart.CFrame.LookVector)
-				if mBody then
-					local delta = stealthNav.holdPos - targetPart.Position
-					local d = delta.Magnitude
-					stealthNav.bg.CFrame = CFrame.lookAlong(targetPart.Position, lk)
-					if d > 1.5 then
-						stealthNav.bv.Velocity = delta.Unit * math.min(120, d * 8)
-					else
-						stealthNav.bv.Velocity = Vector3.zero
-					end
-					targetPart.AssemblyAngularVelocity = Vector3.zero
+				if (targetPart.Position - stealthNav.holdPos).Magnitude > 45 then
+					stealthNav.holdPos = nil
+					stealthNav.flatLockCF = nil
+					stealthNav.rubberBandedAt = os.clock()
+					if stealthNav.bv then stealthNav.bv.Velocity = Vector3.zero end
 				else
-					stealthNav.bv.Velocity = Vector3.zero
-					targetPart.CFrame = CFrame.lookAt(stealthNav.holdPos, stealthNav.holdPos + lk)
-					targetPart.AssemblyLinearVelocity = Vector3.zero
-					targetPart.AssemblyAngularVelocity = Vector3.zero
+					local lk = flatDir(stealthNav.holdLook or targetPart.CFrame.LookVector)
+					if mBody then
+						local delta = stealthNav.holdPos - targetPart.Position
+						local d = delta.Magnitude
+						stealthNav.bg.CFrame = CFrame.lookAlong(targetPart.Position, lk)
+						if d > 1.2 then
+							stealthNav.bv.Velocity = delta.Unit * math.min(120, d * 8)
+						else
+							stealthNav.bv.Velocity = Vector3.zero
+						end
+						targetPart.AssemblyAngularVelocity = Vector3.zero
+					else
+						local lockCF = CFrame.lookAlong(stealthNav.holdPos, lk) * CFrame.Angles(math.rad(-90), 0, 0)
+						stealthNav.flatLockCF = lockCF
+						rt.CFrame = lockCF
+						rt.AssemblyLinearVelocity = Vector3.zero
+						rt.AssemblyAngularVelocity = Vector3.zero
+					end
 				end
+			elseif not stealthNav.tweening then
+				if mBody and stealthNav.bv then
+					stealthNav.bv.Velocity = Vector3.zero
+				elseif not mBody and stealthNav.flatLockCF then
+					rt.CFrame = stealthNav.flatLockCF
+					rt.AssemblyLinearVelocity = Vector3.zero
+				end
+				targetPart.AssemblyAngularVelocity = Vector3.zero
 			end
-			if hm.PlatformStand then hm.PlatformStand = false end
 		end)
 	end
 
@@ -483,7 +574,7 @@ do
 		local rt = ch and ch:FindFirstChild("HumanoidRootPart")
 		local hm = ch and ch:FindFirstChildOfClass("Humanoid")
 		if not ch or not rt or not hm or hm.Health <= 0 then return false end
-		local keepMounted = type(opts) == "table" and opts.keepMounted == true
+		local keepMounted = (type(opts) == "table") and (opts.keepMounted == true)
 		local mMdl, mBody = nil, nil
 		if not keepMounted and hm.SeatPart then
 			stealthNav.busyDismounting = true
@@ -527,51 +618,148 @@ do
 		local dur = math.max(0.04, startDist / math.max(spd, 40))
 		local maxDur = math.max(1.2, dur * 2.5 + 1.0)
 		local t0 = os.clock()
+		local lastStepAt = t0
 		local lk = flatDir(lookVec or (targetPos - startPos))
+		local fStart = getFloorY(startPos.X, math.max(startPos.Y, targetPos.Y), startPos.Z, ch, mBody0 and ch)
+		if (not mBody0) and fStart and startPos.Y < (fStart - 5) then
+			startPos = Vector3.new(startPos.X, fStart - 3.1, startPos.Z)
+		end
+		local curPos = startPos
+		local prevPos = startPos
+		local minSafeY = (workspace.FallenPartsDestroyHeight or -500) + 60
+		stealthNav.tweening = true
 		while isAlive() and stealthNav.active and stealthNav.opId == myOp do
-			if cancelFn and cancelFn() then return false end
+			local nowStep = os.clock()
+			local dtStep = math.min(0.08, math.max(0.001, nowStep - lastStepAt))
+			lastStepAt = nowStep
+			if cancelFn and cancelFn() then
+				stealthNav.tweening = false
+				if stealthNav.bv then stealthNav.bv.Velocity = Vector3.zero end
+				return false
+			end
 			local curCh = LocalPlayer.Character
 			local curRt = curCh and curCh:FindFirstChild("HumanoidRootPart")
 			local curHm = curCh and curCh:FindFirstChildOfClass("Humanoid")
-			if not curCh or not curRt or not curHm or curHm.Health <= 0 then return false end
+			if not curCh or not curRt or not curHm or curHm.Health <= 0 then
+				stealthNav.tweening = false
+				stealthNav.flatLockCF = nil
+				return false
+			end
 			local mMdl, mBody = getMountedInfo(curHm)
 			local activePart = mBody or curRt
-			ensureMovers(activePart)
+			local refPos = mBody and prevPos or curPos
+			if (activePart.Position - refPos).Magnitude > 55 then
+				stealthNav.rubberBandedAt = os.clock()
+				stealthNav.rubberBandCount = (stealthNav.rubberBandCount or 0) + 1
+				if mBody then
+					local curScale = stealthNav.mountSprintScale or 0.95
+					stealthNav.mountSprintScale = math.max(0.55, curScale - 0.08)
+				else
+					local curCap = stealthNav.dismountMaxSpeed or 205
+					stealthNav.dismountMaxSpeed = math.max(95, curCap - 25)
+					local fRb = getFloorY(activePart.Position.X, math.max(activePart.Position.Y, targetPos.Y), activePart.Position.Z, curCh, nil)
+					local holdY = fRb and (fRb - 1.8) or math.max(minSafeY, targetPos.Y)
+					local lockCF = CFrame.lookAlong(Vector3.new(activePart.Position.X, holdY, activePart.Position.Z), lk) * CFrame.Angles(math.rad(-90), 0, 0)
+					stealthNav.flatLockCF = lockCF
+					curRt.CFrame = lockCF
+					curRt.AssemblyLinearVelocity = Vector3.zero
+				end
+				stealthNav.tweening = false
+				if stealthNav.bv then stealthNav.bv.Velocity = Vector3.zero end
+				return false
+			end
 			if mBody then
-				-- Mounted: pure BodyVelocity + BodyGyro (never teleport Mount.Body.CFrame)
+				stealthNav.flatLockCF = nil
+				ensureMovers(activePart)
+				-- Mounted: pure BodyVelocity + BodyGyro with Sprint sync
 				disableMountDrives(mBody)
 				local capSpd = spd
 				if mMdl then
 					applyNoclipTree(mMdl)
-					local mSprint = tonumber(mMdl:GetAttribute("SprintSpeed"))
-					if mSprint and mSprint > 40 then
-						capSpd = math.min(spd, mSprint * 0.94)
+					local stam = tonumber(mMdl:GetAttribute("Stamina")) or 0
+					local maxStam = tonumber(mMdl:GetAttribute("MaxStamina")) or 100
+					local exh = mMdl:GetAttribute("Exhausted") == true
+					local mSprint = tonumber(mMdl:GetAttribute("SprintSpeed")) or 140
+					local mRun = tonumber(mMdl:GetAttribute("RunSpeed")) or 68
+					if exh or stam <= maxStam * 0.06 then
+						stealthNav.mountResting = true
+					elseif stam >= maxStam * 0.50 then
+						stealthNav.mountResting = false
+					end
+					local wantSprint = (not exh) and (not stealthNav.mountResting) and (stam > 4)
+					if stealthNav.lastMountSprint ~= wantSprint then
+						stealthNav.lastMountSprint = wantSprint
+						pcall(function() mountRemote:FireServer("Sprint", wantSprint) end)
+					end
+					if wantSprint then
+						capSpd = math.min(spd, mSprint * (stealthNav.mountSprintScale or 0.95))
+					else
+						capSpd = math.min(spd, mRun * 0.98)
 					end
 				end
 				local delta = targetPos - activePart.Position
 				local dist = delta.Magnitude
 				if dist <= 6 or (os.clock() - t0) >= maxDur then
+					stealthNav.tweening = false
 					stealthNav.bv.Velocity = Vector3.zero
+					prevPos = activePart.Position
 					return true
 				end
-				local moveSpd = (dist < 18) and math.max(35, dist * 5) or capSpd
-				stealthNav.bv.Velocity = delta.Unit * moveSpd
+				local adjMTarget = targetPos
+				local floorYM = getFloorY(activePart.Position.X, math.max(activePart.Position.Y, targetPos.Y), activePart.Position.Z, curCh, mMdl)
+				if floorYM and targetPos.Y >= (floorYM - 0.5) then
+					adjMTarget = Vector3.new(targetPos.X, floorYM + 3.4, targetPos.Z)
+				end
+				local mDelta = adjMTarget - activePart.Position
+				local mDist = mDelta.Magnitude
+				if mDist <= 6 then
+					stealthNav.tweening = false
+					stealthNav.bv.Velocity = Vector3.zero
+					prevPos = activePart.Position
+					return true
+				end
+				stealthNav.bv.Velocity = mDelta.Unit * capSpd
 				stealthNav.bg.CFrame = CFrame.lookAlong(activePart.Position, lk)
 				activePart.AssemblyAngularVelocity = Vector3.zero
+				prevPos = activePart.Position
 			else
-				-- Dismounted: smooth CFrame lerp with zero BodyVelocity (avoids Humanoid WalkSpeed rubber-band)
-				local dDur = math.max(0.04, startDist / math.min(math.max(spd, 40), 165))
-				local a = math.clamp((os.clock() - t0) / dDur, 0, 1)
-				local p = startPos:Lerp(targetPos, a)
-				stealthNav.bv.Velocity = Vector3.zero
-				stealthNav.bg.CFrame = CFrame.lookAlong(p, lk)
-				curRt.CFrame = CFrame.lookAt(p, p + lk)
+				if stealthNav.bv then pcall(function() stealthNav.bv:Destroy() end) stealthNav.bv = nil end
+				if stealthNav.bg then pcall(function() stealthNav.bg:Destroy() end) stealthNav.bg = nil end
+				-- Dismounted: sage_hod-verified face-down CFrame glide (vel=0, Y=floorY-1.8, ~205 studs/s)
+				local capSpd = math.min(math.max(spd, 60), stealthNav.dismountMaxSpeed or 205)
+				local adjTarget = targetPos
+				local floorY = getFloorY(curPos.X, math.max(curPos.Y, targetPos.Y), curPos.Z, curCh, nil)
+				if floorY and targetPos.Y < (floorY + 0.5) then
+					local desiredY = math.max(minSafeY, math.min(targetPos.Y, floorY - 1.8))
+					adjTarget = Vector3.new(targetPos.X, desiredY, targetPos.Z)
+				else
+					adjTarget = Vector3.new(targetPos.X, math.max(minSafeY, targetPos.Y), targetPos.Z)
+				end
+				local delta = adjTarget - curPos
+				local dist = delta.Magnitude
+				if dist <= 6 or (os.clock() - t0) >= maxDur then
+					stealthNav.tweening = false
+					local lockCF = CFrame.lookAlong(curPos, lk) * CFrame.Angles(math.rad(-90), 0, 0)
+					stealthNav.flatLockCF = lockCF
+					curRt.CFrame = lockCF
+					curRt.AssemblyLinearVelocity = Vector3.zero
+					curRt.AssemblyAngularVelocity = Vector3.zero
+					return true
+				end
+				local stepDist = math.min(dist, capSpd * dtStep)
+				local moveDir = delta.Unit
+				curPos = curPos + moveDir * stepDist
+				local lockCF = CFrame.lookAlong(curPos, lk) * CFrame.Angles(math.rad(-90), 0, 0)
+				stealthNav.flatLockCF = lockCF
+				curRt.CFrame = lockCF
 				curRt.AssemblyLinearVelocity = Vector3.zero
 				curRt.AssemblyAngularVelocity = Vector3.zero
-				if a >= 1 then return true end
+				prevPos = curPos
 			end
 			RunService.Heartbeat:Wait()
 		end
+		stealthNav.tweening = false
+		if stealthNav.bv then stealthNav.bv.Velocity = Vector3.zero end
 		return false
 	end
 
@@ -586,8 +774,8 @@ do
 		if not rt then return false end
 		local _, mBody = getMountedInfo(hm)
 		local startRef = mBody or rt
-		local depth = opts.depth or (mBody and 10 or 12)
-		local speed = opts.speed or 185
+		local depth = opts.depth or (mBody and 6.5 or 1.8)
+		local speed = opts.speed or 205
 		local lookVec = opts.lookVec
 		local cancelFn = opts.cancelFn
 		local cruiseY = math.min(startRef.Position.Y, targetPos.Y) - depth
@@ -603,6 +791,9 @@ do
 		local myOp = stealthNav.opId
 		stealthNav.holdPos = nil
 		stealthNav.holdLook = nil
+		stealthNav.flatLockCF = nil
+		stealthNav.flatLockCF = nil
+		stealthNav.flatLockVel = nil
 		local ch = LocalPlayer.Character
 		local rt = ch and ch:FindFirstChild("HumanoidRootPart")
 		local hm = ch and ch:FindFirstChildOfClass("Humanoid")
@@ -620,6 +811,12 @@ do
 		stealthNav.active = false
 		stealthNav.mountModel = nil
 		stealthNav.mountBody = nil
+		stealthNav.flatLockCF = nil
+		if stealthNav.stepConn then
+			pcall(function() stealthNav.stepConn:Disconnect() end)
+			stealthNav.stepConn = nil
+		end
+		setRigFlat(ch, false)
 		if stealthNav.bv then
 			pcall(function() stealthNav.bv:Destroy() end)
 			stealthNav.bv = nil
@@ -4867,22 +5064,50 @@ do
 		local ft = findFreeFinishTableSupply(myPos, wantThirst, wantHunger)
 		if ft then return ft end
 
-		-- Check Supplies in Stage 2/Rockies or SpawnedChest/WesternChest or DroppedBags within 2400 studs
-		local best, bestDist = nil, 2400
+		-- Check Supplies in Stage 2/Rockies and unopened SpawnedChest/WesternChest nearby
+		local best, bestDist = nil, 1400
+		local nowCd = os.clock()
+		local function isItemReady(item, pp)
+			if not pp or not pp.Enabled then return false end
+			if autoState.supplyCooldowns[pp] and nowCd < autoState.supplyCooldowns[pp] then return false end
+			if item:GetAttribute("Opened") == true or item:GetAttribute("Looted") == true
+				or item:GetAttribute("Empty") == true or item:GetAttribute("Collected") == true
+				or item:GetAttribute("Disabled") == true or item:GetAttribute("Active") == false then
+				return false
+			end
+			return true
+		end
 		local stg = raceFolder:GetAttribute("Stage")
 		local rMdl = getStageRaceModel(stg)
 		local supF = rMdl and rMdl:FindFirstChild("Supplies")
 		if supF then
-			local nowCd = os.clock()
 			for _, item in ipairs(supF:GetChildren()) do
-				local pp = item:FindFirstChildWhichIsA("ProximityPrompt", true)
-				if pp and pp.Enabled and (not autoState.supplyCooldowns[pp] or nowCd >= autoState.supplyCooldowns[pp]) then
+				local pp = item:FindFirstChild("Take", true) or item:FindFirstChildWhichIsA("ProximityPrompt", true)
+				if isItemReady(item, pp) then
 					local p = getTargetPos(pp) or getTargetPos(item)
 					if p then
 						local d = (p - myPos).Magnitude
 						if d < bestDist then
 							bestDist = d
 							best = { pos = p, pp = pp, name = item.Name }
+						end
+					end
+				end
+			end
+		end
+		local sbrMap = wsGame:FindFirstChild("Map") and wsGame.Map:FindFirstChild("SBRMap")
+		if sbrMap then
+			for _, item in ipairs(sbrMap:GetChildren()) do
+				if item.Name == "SpawnedChest" or item.Name == "WesternChest" then
+					local pp = item:FindFirstChild("Take", true) or item:FindFirstChildWhichIsA("ProximityPrompt", true)
+					if isItemReady(item, pp) then
+						local p = getTargetPos(pp) or getTargetPos(item)
+						if p then
+							local d = (p - myPos).Magnitude
+							if d < math.min(bestDist, 900) then
+								bestDist = d
+								best = { pos = p, pp = pp, name = item.Name }
+							end
 						end
 					end
 				end
@@ -4972,10 +5197,12 @@ do
 		end
 		autoState.lastSurfaceY = surfaceY
 		local minSafeY = (workspace.FallenPartsDestroyHeight or -500) + 60
-		local hideDepth = stealthNav.mountBody and 9.5 or 13
+		local hideDepth = stealthNav.mountBody and 7.5 or 3.5
 		local under = Vector3.new(p.X, math.max(minSafeY, surfaceY - hideDepth), p.Z)
-		if (rt.Position - under).Magnitude > 6 then
-			stealthNav.tweenSegment(under, lookVec or rt.CFrame.LookVector, math.max(autoState.speed, 180), shouldCancelAuto)
+		local _, curMBody = getMountedInfo(LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid"))
+		local curRef = curMBody or rt
+		if (curRef.Position - under).Magnitude > 6 then
+			stealthNav.tweenSegment(under, lookVec or curRef.CFrame.LookVector, math.min(autoState.speed, 115), shouldCancelAuto)
 		end
 		if not shouldCancelAuto() then
 			stealthNav.setHold(under, lookVec or rt.CFrame.LookVector)
@@ -4986,11 +5213,11 @@ do
 		if not partInfo then return false end
 		autoState.statusText = "Hunting " .. tostring(partInfo.label or partInfo.name)
 		updateAutoplayUI()
-		local targetUnder = partInfo.pos - Vector3.new(0, 5.5, 0)
+		local targetUnder = partInfo.pos - Vector3.new(0, 3.6, 0)
 		local cancelThis = function()
 			return shouldCancelAuto() or (partInfo.cv.Parent == nil) or (partInfo.cv:GetAttribute("OnSaddle") == true)
 		end
-		local okMove = stealthNav.tweenUnderground(targetUnder, { depth = 13, speed = autoState.speed, cancelFn = cancelThis })
+		local okMove = stealthNav.tweenUnderground(targetUnder, { depth = 3.6, speed = math.min(autoState.speed, 96), cancelFn = cancelThis })
 		if not okMove then
 			if autoState.hideWaiting and not shouldCancelAuto() then
 				local rt = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -5030,6 +5257,9 @@ do
 		if isInSbrLobby() then
 			autoState.statusText = "Waiting in Lobby"
 			return
+		end
+		if not mountState.antiKnock and setAntiKnockStates then
+			pcall(setAntiKnockStates, true)
 		end
 		local ch = LocalPlayer.Character
 		local rt = ch and ch:FindFirstChild("HumanoidRootPart")
@@ -5099,22 +5329,50 @@ do
 			-- Case A: Stage done or already crossed finish
 			if ph ~= "Race" or LocalPlayer:GetAttribute("RaceTime") ~= nil then
 				if LocalPlayer:GetAttribute("RaceTime") ~= nil and ph == "Race" then
+					autoState.doneSince = nil
 					autoState.statusText = "Finished Stage " .. tostring(stg) .. " • Hiding"
 				else
+					if not autoState.doneSince then autoState.doneSince = os.clock() end
 					autoState.statusText = "Stage " .. tostring(stg) .. " (" .. tostring(ph) .. ")"
 				end
 				updateAutoplayUI()
+
+				-- Auto return to San Diego Lobby on elimination (SBRLives==0) or Stage 1 DNF
+				local sbrLives = LocalPlayer:GetAttribute("SBRLives")
+				local sbrRet = LocalPlayer:GetAttribute("SBRReturn")
+				if stg == 1 and ph == "Done" and LocalPlayer:GetAttribute("RaceTime") == nil then
+					autoState.stage1FailedDNF = true
+				elseif stg == 1 and ph == "Race" then
+					autoState.stage1FailedDNF = false
+				end
+				if sbrLives == 0 or sbrRet == true then
+					if (os.clock() - (autoState.lastLobbyTp or 0)) > 5 then
+						autoState.lastLobbyTp = os.clock()
+						autoState.statusText = "Returning to San Diego..."
+						updateAutoplayUI()
+						pcall(function() raceVoteRemote:FireServer("GoHome") end)
+					end
+					return
+				elseif autoState.stage1FailedDNF and ph == "Race" and (sbrLives or 1) > 0 then
+					if (os.clock() - (autoState.lastResetForHome or 0)) > 2.2 then
+						autoState.lastResetForHome = os.clock()
+						autoState.statusText = "Stage 1 DNF • Leaving Match..."
+						updateAutoplayUI()
+						hm.Health = 0
+					end
+					return
+				end
 
 				-- Top up from FinishTables if available and needed
 				if autoState.autoSurvive and (hunger < 85 or thirst < 85) then
 					local sup = findNearbyFoodWaterSource(myPos, thirst < 85, hunger < 85)
 					if sup then
-						autoState.supplyCooldowns[sup.pp] = os.clock() + 18
+						autoState.supplyCooldowns[sup.pp] = os.clock() + 120
 						autoState.statusText = "Grabbing " .. tostring(sup.name)
 						updateAutoplayUI()
 						local yOff = math.min(5.0, math.max(3.2, (sup.pp.MaxActivationDistance or 8) - 2.5))
 						local under = sup.pos - Vector3.new(0, yOff, 0)
-						if stealthNav.tweenUnderground(under, { depth = 13, speed = autoState.speed, cancelFn = shouldCancelAuto }) then
+						if stealthNav.tweenUnderground(under, { depth = 7, speed = math.min(autoState.speed, 140), cancelFn = shouldCancelAuto }) then
 							stealthNav.setHold(under)
 							task.wait(0.15)
 							firePromptSafe(sup.pp)
@@ -5128,6 +5386,17 @@ do
 				if autoState.hideWaiting and not shouldCancelAuto() then
 					local groundRefY = finPos and (LocalPlayer:GetAttribute("RaceTime") and finPos.Y) or rt.Position.Y
 					hideHere(Vector3.new(rt.Position.X, groundRefY, rt.Position.Z))
+				end
+				return
+			end
+
+			-- Also auto-leave if Stage 1 DNF carried into Stage 2 Race
+			if autoState.stage1FailedDNF and (LocalPlayer:GetAttribute("SBRLives") or 1) > 0 then
+				if (os.clock() - (autoState.lastResetForHome or 0)) > 2.2 then
+					autoState.lastResetForHome = os.clock()
+					autoState.statusText = "Stage 1 DNF • Leaving Match..."
+					updateAutoplayUI()
+					hm.Health = 0
 				end
 				return
 			end
@@ -5146,7 +5415,7 @@ do
 
 			-- Check closest non-finished rival distance to Finish first
 			local rivalDist, activeRivals, anyRivalFinished = getClosestNonFinishedRivalDist(finPos, fwdFlat)
-			local rivalDangerous = (autoState.smartFinish and finPos and (anyRivalFinished or rivalDist < 720))
+			local rivalDangerous = (autoState.smartFinish and finPos and (anyRivalFinished or rivalDist < 550))
 
 			-- Case C: Active Corpse Part Hunting (higher priority unless someone is about to steal 1st place!)
 			if autoState.collectParts and not rivalDangerous then
@@ -5157,17 +5426,17 @@ do
 				end
 			end
 
-			-- Case D: Critical hunger/thirst when bag has no food/water
-			if autoState.autoSurvive and (hunger < 45 or thirst < 45) and not rivalDangerous then
+			-- Case D: Hunger/thirst forage when bag has no food/water
+			if autoState.autoSurvive and (hunger < 65 or thirst < 65) and not rivalDangerous then
 				if not consumeBestFromBag() then
 					local sup = findNearbyFoodWaterSource(myPos, thirst <= hunger, hunger < thirst)
 					if sup then
-						autoState.supplyCooldowns[sup.pp] = os.clock() + 18
+						autoState.supplyCooldowns[sup.pp] = os.clock() + 120
 						autoState.statusText = "Foraging " .. tostring(sup.name)
 						updateAutoplayUI()
-						local yOff = math.min(5.0, math.max(3.2, (sup.pp.MaxActivationDistance or 8) - 2.5))
+						local yOff = math.min(4.5, math.max(3.0, (sup.pp.MaxActivationDistance or 8) - 2.5))
 						local under = sup.pos - Vector3.new(0, yOff, 0)
-						if stealthNav.tweenUnderground(under, { depth = 13, speed = autoState.speed, cancelFn = shouldCancelAuto }) then
+						if stealthNav.tweenUnderground(under, { depth = 3.5, speed = math.min(autoState.speed, 96), cancelFn = shouldCancelAuto }) then
 							stealthNav.setHold(under)
 							task.wait(0.15)
 							firePromptSafe(sup.pp)
@@ -5187,23 +5456,53 @@ do
 				if autoState.hideWaiting then hideHere(rt.Position) end
 				return
 			end
-			local stageSpot = finPos - fwdFlat * 540 - Vector3.new(0, 9.5, 0)
+			if stealthNav.rubberBandedAt and (os.clock() - stealthNav.rubberBandedAt) < 1.2 then
+				autoState.statusText = "Adjusting speed (" .. tostring(stealthNav.dismountMaxSpeed or 85) .. ")..."
+				updateAutoplayUI()
+				task.wait(0.35)
+				return
+			end
+
+			-- Stage 2 Mine Pass barrier guard (never cross Pass.X = 12576 while PassOpen == false)
+			local passBlocked = (stg == 2 and raceFolder:GetAttribute("PassOpen") == false)
+			local function getFloorTarget(x, refY, z)
+				local rpC = RaycastParams.new()
+				rpC.FilterType = Enum.RaycastFilterType.Exclude
+				local excl = { ch }
+				if stealthNav.mountModel then table.insert(excl, stealthNav.mountModel) end
+				rpC.FilterDescendantsInstances = excl
+				local hitC = workspace:Raycast(Vector3.new(x, refY + 18, z), Vector3.new(0, -55, 0), rpC)
+				local fy = hitC and hitC.Position.Y or (refY - 3)
+				local yOff = stealthNav.mountBody and 3.4 or -1.8
+				return Vector3.new(x, fy + yOff, z)
+			end
+
+			local stageSpot = getFloorTarget(finPos.X - fwdFlat.X * 540, finPos.Y, finPos.Z - fwdFlat.Z * 540)
 			local distToFinXZ = (Vector3.new(myPos.X, 0, myPos.Z) - Vector3.new(finPos.X, 0, finPos.Z)).Magnitude
 			local maxStageCpIdx = #courseParts
-			if autoState.smartFinish and not anyRivalFinished then
+			if passBlocked then
+				for i = #courseParts, 1, -1 do
+					if courseParts[i].Position.X < 12500 then
+						maxStageCpIdx = i
+						local cpPos = courseParts[i].Position
+						stageSpot = getFloorTarget(math.min(12475, cpPos.X), cpPos.Y, cpPos.Z)
+						break
+					end
+				end
+			elseif autoState.smartFinish and not anyRivalFinished then
 				for i = #courseParts, 1, -1 do
 					local dFin = (Vector3.new(courseParts[i].Position.X, 0, courseParts[i].Position.Z) - Vector3.new(finPos.X, 0, finPos.Z)).Magnitude
 					if dFin >= 530 then
 						maxStageCpIdx = i
 						local cpPos = courseParts[i].Position
-						stageSpot = Vector3.new(cpPos.X, cpPos.Y - 9.5, cpPos.Z)
+						stageSpot = getFloorTarget(cpPos.X, cpPos.Y, cpPos.Z)
 						break
 					end
 				end
 			end
 			local distToStage = (Vector3.new(myPos.X, 0, myPos.Z) - Vector3.new(stageSpot.X, 0, stageSpot.Z)).Magnitude
 
-			if (distToStage > 180 and distToFinXZ > 530) or (autoState.courseCompletedStage or 0) < stg then
+			if (distToStage > 180 and (passBlocked or distToFinXZ > 530)) or (autoState.courseCompletedStage or 0) < stg then
 				autoState.stagingWaitSince = nil
 				autoState.statusText = string.format("Advancing Stage %d (%d studs)", stg, math.round((myPos - finPos).Magnitude))
 				updateAutoplayUI()
@@ -5231,7 +5530,7 @@ do
 						break
 					end
 					local cp = courseParts[i]
-					local wpTarget = cp.Position - Vector3.new(0, 9.5, 0)
+					local wpTarget = getFloorTarget(cp.Position.X, cp.Position.Y, cp.Position.Z)
 					autoState.statusText = string.format("Course %d/%d • %d studs left", i, #courseParts, math.round((cp.Position - finPos).Magnitude))
 					updateAutoplayUI()
 					local okSeg = stealthNav.tweenSegment(wpTarget, cp.Position - lastPt, autoState.speed, function()
@@ -5264,6 +5563,61 @@ do
 			end
 
 			if shouldCancelAuto() or (raceFolder:GetAttribute("Phase") ~= "Race") or LocalPlayer:GetAttribute("RaceTime") ~= nil then
+				return
+			end
+
+			if passBlocked then
+				-- If carrying Dynamite, plant on an available Breach socket first
+				local hasDynamite = false
+				for _, it in ipairs(getDecodedInventory()) do
+					if type(it) == "table" and type(it.Name) == "string" and it.Name:lower():find("dynamite") then
+						hasDynamite = true
+						break
+					end
+				end
+				if hasDynamite then
+					local sbrM = workspace:FindFirstChild("Game") and workspace.Game:FindFirstChild("Map") and workspace.Game.Map:FindFirstChild("SBRMap")
+					local brF = sbrM and sbrM:FindFirstChild("Stage2") and sbrM.Stage2:FindFirstChild("Frontier")
+						and sbrM.Stage2.Frontier:FindFirstChild("CanyonWall") and sbrM.Stage2.Frontier.CanyonWall:FindFirstChild("Breach")
+					if brF then
+						for _, sock in ipairs(brF:GetChildren()) do
+							local pPp = sock:FindFirstChild("PlantDynamite") or sock:FindFirstChildWhichIsA("ProximityPrompt", true)
+							if pPp and pPp.Enabled then
+								local sp = getTargetPos(pPp) or getTargetPos(sock)
+								if sp then
+									autoState.statusText = "Planting Dynamite at Pass..."
+									updateAutoplayUI()
+									if stealthNav.tweenUnderground(sp - Vector3.new(0, 3.2, 0), { depth = 3.5, speed = 85, cancelFn = shouldCancelAuto }) then
+										firePromptSafe(pPp)
+										task.wait(0.3)
+									end
+									return
+								end
+							end
+						end
+					end
+				end
+				-- Check unopened nearby SpawnedChest for Dynamite / food / water while Pass is closed
+				local supPass = findNearbyFoodWaterSource(myPos, true, true)
+				if supPass and (supPass.pos - myPos).Magnitude <= 900 then
+					autoState.supplyCooldowns[supPass.pp] = os.clock() + 300
+					autoState.statusText = "Looting " .. tostring(supPass.name) .. " (Pass Wait)"
+					updateAutoplayUI()
+					local underC = supPass.pos - Vector3.new(0, 3.2, 0)
+					if stealthNav.tweenUnderground(underC, { depth = 3.5, speed = 85, cancelFn = shouldCancelAuto }) then
+						stealthNav.setHold(underC)
+						task.wait(0.15)
+						firePromptSafe(supPass.pp)
+						task.wait(0.4)
+						consumeBestFromBag()
+					end
+					return
+				end
+				if stealthNav.begin() then
+					stealthNav.setHold(stageSpot, fwdFlat)
+				end
+				autoState.statusText = string.format("Waiting at Pass (%d/3 TNT)", tonumber(raceFolder:GetAttribute("PassPlaced")) or 0)
+				updateAutoplayUI()
 				return
 			end
 
@@ -5332,26 +5686,38 @@ do
 				return
 			end
 
-			-- Cross Finish 1st cleanly along remaining final checkpoints & Finish level then hide underground
+			-- Pause briefly if server just rubber-banded us
+			if stealthNav.rubberBandedAt and (os.clock() - stealthNav.rubberBandedAt) < 2.2 then
+				autoState.statusText = "Syncing position..."
+				updateAutoplayUI()
+				task.wait(0.4)
+				return
+			end
+
+			-- Cross Finish 1st cleanly along remaining final checkpoints & Finish gate
 			autoState.statusText = "Crossing Finish!"
 			updateAutoplayUI()
+			local crossSpd = stealthNav.mountBody and 130 or 140
 			local tailStart = (autoState.lastCourseIdx or maxStageCpIdx) + 1
 			for i = tailStart, #courseParts do
 				if shouldCancelAuto() or LocalPlayer:GetAttribute("RaceTime") ~= nil or (raceFolder:GetAttribute("Phase") ~= "Race") then
 					break
 				end
 				local cp = courseParts[i]
-				stealthNav.tweenSegment(cp.Position - Vector3.new(0, 5, 0), fwdFlat, autoState.speed, shouldCancelAuto)
+				local cpTarget = getFloorTarget(cp.Position.X, cp.Position.Y, cp.Position.Z)
+				if not stealthNav.tweenSegment(cpTarget, fwdFlat, crossSpd, shouldCancelAuto) then
+					return
+				end
 			end
-			local preGate = finPos - fwdFlat * 35 - Vector3.new(0, 2.5, 0)
-			local postGate = finPos + fwdFlat * 26 + Vector3.new(0, 0.5, 0)
-			stealthNav.tweenSegment(preGate, fwdFlat, autoState.speed, shouldCancelAuto)
-			stealthNav.tweenSegment(postGate, fwdFlat, autoState.speed, shouldCancelAuto)
-			stealthNav.setHold(postGate, fwdFlat)
+			local preGate = getFloorTarget(finPos.X - fwdFlat.X * 45, finPos.Y, finPos.Z - fwdFlat.Z * 45)
+			local postGate = getFloorTarget(finPos.X + fwdFlat.X * 30, finPos.Y, finPos.Z + fwdFlat.Z * 30)
+			if not stealthNav.tweenSegment(preGate, fwdFlat, crossSpd, shouldCancelAuto) then return end
+			if not stealthNav.tweenSegment(postGate, fwdFlat, crossSpd, shouldCancelAuto) then return end
 			local tFin = os.clock()
-			while (os.clock() - tFin) < 2.5 and not shouldCancelAuto() and LocalPlayer:GetAttribute("RaceTime") == nil and raceFolder:GetAttribute("Phase") == "Race" do
-				local sweep = finPos + fwdFlat * (28 + ((os.clock() - tFin) * 20)) + Vector3.new(0, 0.5, 0)
-				stealthNav.setHold(sweep, fwdFlat)
+			while (os.clock() - tFin) < 2.0 and not shouldCancelAuto() and LocalPlayer:GetAttribute("RaceTime") == nil and raceFolder:GetAttribute("Phase") == "Race" do
+				if stealthNav.rubberBandedAt and (os.clock() - stealthNav.rubberBandedAt) < 2.0 then
+					return
+				end
 				task.wait(0.1)
 			end
 			if autoState.hideWaiting and not shouldCancelAuto() then
@@ -5373,6 +5739,7 @@ do
 				task.spawn(function() stealthNav.release(false) end)
 			end
 		else
+			if setAntiKnockStates then pcall(setAntiKnockStates, true) end
 			autoState.statusText = "Starting..."
 			task.spawn(runMatchStep)
 		end
@@ -5399,7 +5766,7 @@ do
 		autoState.autoVote = v
 	end)
 
-	makeSlider(tabAuto.body, "Autoplay Speed", 80, 210, 150, 5, 13, function(v)
+	makeSlider(tabAuto.body, "Autoplay Speed", 80, 235, 205, 5, 13, function(v)
 		autoState.speed = v
 	end)
 
@@ -6385,8 +6752,8 @@ do
 			mountState.wasMounted = false
 			local dismountedManually = (now - mountState.lastDismountAt) <= 1.5
 			local unseatedFromShot = (now - mountState.lastShotAt) <= 1.8
-			if not dismountedManually and not unseatedFromShot and not stealthNav.active and not stealthNav.busyDismounting and hum and hum.Health > 0 and mountState.antiKnock then
-				mountState.reboardUntil = now + 2.8
+			if not dismountedManually and not unseatedFromShot and not stealthNav.busyDismounting and hum and hum.Health > 0 and mountState.antiKnock then
+				mountState.reboardUntil = now + 3.2
 				mountState.reboardCount = 0
 			end
 		end
@@ -6495,7 +6862,7 @@ do
 				end
 			end
 
-			if mountState.antiKnock and not stealthNav.active and not stealthNav.busyDismounting and not seat and now < mountState.reboardUntil and mountState.reboardCount < 10 and mountState.lastRiddenMount and mountState.lastRiddenMount.Parent and hrp and hum and hum.Health > 0 then
+			if mountState.antiKnock and not stealthNav.busyDismounting and not seat and now < mountState.reboardUntil and mountState.reboardCount < 12 and mountState.lastRiddenMount and mountState.lastRiddenMount.Parent and hrp and hum and hum.Health > 0 then
 				local lm = mountState.lastRiddenMount
 				local lBody = lm:FindFirstChild("Body")
 				local lSeat = lm:FindFirstChild("Seat")
@@ -7124,14 +7491,11 @@ end
 if cfgStore then cfgStore.applyLoaded() end
 selectTab(tabCorpse)
 
-		end)()
-	else
-		if type(_G.StandOutSBR_Cleanup) == "function" then
-			pcall(_G.StandOutSBR_Cleanup)
-			_G.StandOutSBR_Cleanup = nil
-		end
-		_G.StandOutSBR_ActiveID = nil
-		return (function()--!nocheck
+end)()
+	end
+end
+
+--!nocheck
 --=====================================================================
 -- Stand Out Dashboard v85
 --   * Fixed TabBar divider SortOrder & Header countLabel badge spacing
@@ -7156,7 +7520,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v138"
+_G.StandOut_Version = "v148"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -14400,21 +14764,28 @@ appMod.buildTabBody = function(tab, parentFrame)
 	local topContentY = 46
 	if tab.isEventsTab then
 		local eventNames = (appMod.getEventOptions and appMod.getEventOptions()) or { "None (No Active Event)" }
-		tab.eventDrop = buildDropdown(body, "Seasonal Event", eventNames, 1, 42, function(_, opt)
+		tab.eventDrop = buildDropdown(body, "Browse / TP Event", eventNames, 1, 42, function(_, opt)
 			if appMod.selectEventByName then
 				appMod.selectEventByName(opt)
 			end
 			if tab.rebuild then tab.rebuild() end
 		end)
 
+		local farmOptions = (appMod.getFarmableEventOptions and appMod.getFarmableEventOptions()) or {}
+		tab.eventMultiDrop = buildMultiDropdown(body, "Active Event Farms (Multi-Select)", farmOptions, 96, function(sel)
+			if appMod.setEnabledEventFarms then
+				appMod.setEnabledEventFarms(sel)
+			end
+		end)
+
 		local farmBtn = Instance.new("TextButton")
-		farmBtn.Text = "No Event Farm Selected"
+		farmBtn.Text = "Select Event Farms Above"
 		farmBtn.Font = Enum.Font.GothamBold
 		farmBtn.TextSize = 12
 		farmBtn.TextColor3 = C_SUB
 		farmBtn.BackgroundColor3 = C_ROW_HOT
 		farmBtn.BorderSizePixel = 0
-		farmBtn.Position = UDim2.fromOffset(PAGE_PAD_X, 98)
+		farmBtn.Position = UDim2.fromOffset(PAGE_PAD_X, 152)
 		farmBtn.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 28)
 		farmBtn.Parent = body
 		corner(farmBtn, 6)
@@ -14426,7 +14797,7 @@ appMod.buildTabBody = function(tab, parentFrame)
 			end
 		end)
 
-		tab.eventOffsetSlider = buildSlider(body, "Latch Offset (studs)", 1.5, 12.0, 5.7, 130, false, function(val)
+		tab.eventOffsetSlider = buildSlider(body, "Stealth / Latch Offset (studs)", 1.5, 12.0, 7.0, 184, false, function(val)
 			if appMod.setEventLatchDistance then
 				appMod.setEventLatchDistance(val)
 			end
@@ -14435,7 +14806,7 @@ appMod.buildTabBody = function(tab, parentFrame)
 		local xmasBar = Instance.new("Frame")
 		xmasBar.BackgroundColor3 = C_PANEL
 		xmasBar.BorderSizePixel = 0
-		xmasBar.Position = UDim2.fromOffset(PAGE_PAD_X, 184)
+		xmasBar.Position = UDim2.fromOffset(PAGE_PAD_X, 238)
 		xmasBar.Size = UDim2.new(1, PAGE_WIDTH_OFFSET, 0, 28)
 		xmasBar.Parent = body
 		corner(xmasBar, 6)
@@ -14448,34 +14819,10 @@ appMod.buildTabBody = function(tab, parentFrame)
 		xmasInfoLbl.TextColor3 = Color3.fromRGB(157, 225, 255)
 		xmasInfoLbl.BackgroundTransparency = 1
 		xmasInfoLbl.Position = UDim2.fromOffset(8, 0)
-		xmasInfoLbl.Size = UDim2.new(1, -184, 1, 0)
+		xmasInfoLbl.Size = UDim2.new(1, -100, 1, 0)
 		xmasInfoLbl.TextXAlignment = Enum.TextXAlignment.Left
 		xmasInfoLbl.TextTruncate = Enum.TextTruncate.AtEnd
 		xmasInfoLbl.Parent = xmasBar
-
-		local snowQuestBtn = Instance.new("TextButton")
-		snowQuestBtn.Text = "Snow Quest"
-		snowQuestBtn.Font = Enum.Font.GothamBold
-		snowQuestBtn.TextSize = 10
-		snowQuestBtn.TextColor3 = C_TEXT
-		snowQuestBtn.BackgroundColor3 = C_ACCENT
-		snowQuestBtn.BorderSizePixel = 0
-		snowQuestBtn.Size = UDim2.fromOffset(80, 20)
-		snowQuestBtn.Position = UDim2.new(1, -172, 0.5, -10)
-		snowQuestBtn.Parent = xmasBar
-		corner(snowQuestBtn, 5)
-		snowQuestBtn.MouseButton1Click:Connect(function()
-			task.spawn(function()
-				local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-				local snowmanPos = Vector3.new(-173, 21, 1112)
-				if not hrp or (hrp.Position - snowmanPos).Magnitude > 11 then
-					teleportToPosition(snowmanPos)
-					task.wait(0.25)
-				end
-				local rem = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("Quest")
-				if rem then pcall(function() rem:FireServer("Start Quest", "SNOWBALL_FIGHT") end) end
-			end)
-		end)
 
 		local santaBtn = Instance.new("TextButton")
 		santaBtn.Text = "Santa Shop"
@@ -14511,7 +14858,7 @@ appMod.buildTabBody = function(tab, parentFrame)
 			end
 		end)
 
-		topContentY = 218
+		topContentY = 272
 	end
 
 	local search = Instance.new("TextBox")
@@ -18468,8 +18815,8 @@ local function buildDynamicLightPayload(char, token, standObj, iter)
 	end
 
 	local nextIter = (safeIter % loopLen) + 1
-	local freeAfter = at1 + len1 + tail * 0.45
-	local swingStepDelay = math.max(0.28, at1 + len1 + tail * 0.55)
+	local freeAfter = at1 + len1 + tail * 0.25
+	local swingStepDelay = math.max(0.22, at1 + len1 + tail * 0.30)
 	return {
 		Heavy = false,
 		Size = size1,
@@ -18772,12 +19119,12 @@ local function runComboCombatStep(st, char, hrp, targetModel, tHrp)
 		st.attackBusyUntil = 0
 	end
 
-	-- Transition immediately back into fresh M1s the moment a skill finishes
+	-- Transition immediately back into fresh M1s/skills the moment a skill finishes
 	if st.wasSkillActive and not skillBusy then
 		st.wasSkillActive = false
 		st.m1ComboCount = 0
 		st.swingIter = 1
-		st.attackBusyUntil = math.min(st.attackBusyUntil or 0, now + 0.08)
+		st.attackBusyUntil = 0
 		local ctrlR, u69R = getPlayerController()
 		if ctrlR then resetStuckCombatStates(ctrlR, u69R) end
 	elseif skillBusy then
@@ -18825,13 +19172,13 @@ local function runComboCombatStep(st, char, hrp, targetModel, tHrp)
 	end
 
 	-- Alternate cleanly between Heavy criticals and Skills (EX <-> Base) so neither starves the other
-	if st.preferHeavyNext and st.autoHeavy and (now - (st.lastHeavyAt or 0)) >= 2.05 then
+	if st.preferHeavyNext and st.autoHeavy and (now - (st.lastHeavyAt or 0)) >= 1.85 then
 		st.lastHeavyAt = now
 		st.preferHeavyNext = false
 		st.m1ComboCount = 0
 		st.swingIter = 1
 		local _, heavyDur = fireHeavySwing(targetModel, st)
-		st.attackBusyUntil = now + (heavyDur or 0.80)
+		st.attackBusyUntil = now + (heavyDur or 0.62)
 		return true
 	end
 
@@ -18871,19 +19218,19 @@ local function runComboCombatStep(st, char, hrp, targetModel, tHrp)
 		end
 	end
 
-	if st.autoHeavy and (now - (st.lastHeavyAt or 0)) >= 2.05 then
+	if st.autoHeavy and (now - (st.lastHeavyAt or 0)) >= 1.85 then
 		st.lastHeavyAt = now
 		st.preferHeavyNext = false
 		st.m1ComboCount = 0
 		st.swingIter = 1
 		local _, heavyDur = fireHeavySwing(targetModel, st)
-		st.attackBusyUntil = now + (heavyDur or 0.80)
+		st.attackBusyUntil = now + (heavyDur or 0.62)
 		return true
 	elseif st.autoLight then
 		st.lastLightAt = now
 		st.m1ComboCount = (st.m1ComboCount or 0) + 1
 		local _, lightDur = fireLightSwing(targetModel, st)
-		st.attackBusyUntil = now + (lightDur or 0.34)
+		st.attackBusyUntil = now + (lightDur or 0.24)
 		return true
 	end
 
@@ -18952,7 +19299,21 @@ end
 elimState.setRunning = setElimRunning
 appMod.isEliminationsRunning = function() return elimState.running == true end
 appMod.stopEliminations = function() setElimRunning(false) end
-appMod.copyElimCombatConfigTo = function(dst)
+local function toSkillBoolSet(v)
+	local out = {}
+	if type(v) == "table" then
+		for k, x in pairs(v) do
+			if type(k) == "number" and type(x) == "string" then
+				out[x] = true
+			elseif type(k) == "string" and x == true then
+				out[k] = true
+			end
+		end
+	end
+	return out
+end
+
+appMod.copyElimCombatConfigTo = function(dst, keepLatch)
 	if type(dst) ~= "table" then return end
 	if elimUi.autoLight then
 		dst.autoLight = (elimUi.autoLight.getState() == true)
@@ -18964,12 +19325,14 @@ appMod.copyElimCombatConfigTo = function(dst)
 	else
 		dst.autoHeavy = (elimState.autoHeavy == true)
 	end
-	dst.m1BeforeMove   = elimUi.m1CountSlider and elimUi.m1CountSlider.getValue() or elimState.m1BeforeMove
-	dst.latchMode      = elimUi.latchModeDrop and elimUi.latchModeDrop.getValue() or elimState.latchMode
-	dst.latchDistance  = elimUi.latchOffset and elimUi.latchOffset.getValue() or elimState.latchDistance
-	dst.selectedSkills = elimUi.skillsDrop and elimUi.skillsDrop.getValue() or elimState.selectedSkills
-	dst.heldSkills     = elimUi.holdSkillsDrop and elimUi.holdSkillsDrop.getValue() or elimState.heldSkills
-	dst.selectedEX     = elimUi.exMovesDrop and elimUi.exMovesDrop.getValue() or elimState.selectedEX
+	dst.m1BeforeMove = elimUi.m1CountSlider and elimUi.m1CountSlider.getValue() or elimState.m1BeforeMove
+	if not (keepLatch or dst.keepOwnLatch) then
+		dst.latchMode     = elimUi.latchModeDrop and elimUi.latchModeDrop.getValue() or elimState.latchMode
+		dst.latchDistance = elimUi.latchOffset and elimUi.latchOffset.getValue() or elimState.latchDistance
+	end
+	dst.selectedSkills = toSkillBoolSet(elimUi.skillsDrop and elimUi.skillsDrop.getValue() or elimState.selectedSkills)
+	dst.heldSkills     = toSkillBoolSet(elimUi.holdSkillsDrop and elimUi.holdSkillsDrop.getValue() or elimState.heldSkills)
+	dst.selectedEX     = toSkillBoolSet(elimUi.exMovesDrop and elimUi.exMovesDrop.getValue() or elimState.selectedEX)
 end
 
 local function hasEliminationWork()
@@ -19327,7 +19690,7 @@ appMod.buildEliminationsBody = function(tab, parentFrame)
 		end
 	end)
 
-	elimUi.latchOffset = buildSlider(scroll, "Latch Offset (studs)", 1.5, 8.0, 5.7, 216, false, function(val)
+	elimUi.latchOffset = buildSlider(scroll, "Latch Offset (studs)", 1.5, 8.0, 6.8, 216, false, function(val)
 		elimState.latchDistance = val
 	end)
 
@@ -19411,13 +19774,26 @@ end)()
 		{
 			id = "snow_piles",
 			name = "Snow Piles (Blizzard)",
-			supportsFarm = false,
+			latchMode = "Below (Face Up)",
+			supportsFarm = true,
+			isPickupFarm = true,
+			farmPriority = 3,
 			getContainer = function()
 				local g = workspace:FindFirstChild("Game")
 				return g and g:FindFirstChild("WorldEventDrops")
 			end,
 			match = function(inst)
-				return inst.Name == "SnowPile"
+				if not inst or inst.Name ~= "SnowPile" then return false end
+				local pp = inst:FindFirstChild("WorldEventPickup", true)
+				if pp and pp:IsA("ProximityPrompt") then
+					return pp.Enabled == true
+				end
+				return true
+			end,
+			matchFarm = function(inst)
+				if not inst or inst.Name ~= "SnowPile" then return false end
+				local pp = inst:FindFirstChild("WorldEventPickup", true)
+				return pp ~= nil and pp:IsA("ProximityPrompt") and pp.Enabled == true
 			end,
 			getDisplayName = function()
 				return "Snow Pile (Snowblocks)"
@@ -19426,8 +19802,10 @@ end)()
 		{
 			id = "santa_presents",
 			name = "Santa Presents (Santa Hubert)",
+			latchMode = "Below (Face Up)",
 			supportsFarm = true,
 			isPickupFarm = true,
+			farmPriority = 2,
 			getContainer = function()
 				local g = workspace:FindFirstChild("Game")
 				return g and g:FindFirstChild("WorldEventDrops")
@@ -19447,15 +19825,18 @@ end)()
 		},
 	}
 
+	local EVENT_FARM_PRIORITY = { "mecha_claus", "santa_presents", "snow_piles", "evil_snowmen" }
 	local NONE_LABEL = "None (No Active Event)"
 	local eventsState = {
 		selectedId = nil,
+		enabledIds = {},
 		running = false,
+		keepOwnLatch = true,
 		autoLight = true,
 		autoHeavy = true,
 		m1BeforeMove = 2,
 		latchMode = "Below (Face Up)",
-		latchDistance = 5.7,
+		latchDistance = 7.0,
 		selectedSkills = { ["Skill 1"] = true, ["Skill 2"] = true, ["Skill 3"] = true, ["Skill 4"] = true },
 		heldSkills = {},
 		selectedEX = {},
@@ -19473,6 +19854,11 @@ end)()
 		swingIter = 1,
 		skillLocalCd = {},
 		activeTarget = nil,
+		activeDefId = nil,
+		activePickupPos = nil,
+		failedPickupUntil = {},
+		snowQuestCooldownUntil = 0,
+		wasSnowQuestActive = false,
 		completedCount = 0,
 	}
 
@@ -19483,12 +19869,35 @@ end)()
 		return nil
 	end
 
-	local function getSelectedEventDef()
-		if not eventsState.selectedId then return nil end
+	local function getEventDefById(id)
+		if not id then return nil end
 		for _, def in ipairs(EVENT_DEFS) do
-			if def.id == eventsState.selectedId then return def end
+			if def.id == id then return def end
 		end
 		return nil
+	end
+
+	local function getEventDefByNameOrId(val)
+		if not val then return nil end
+		for _, def in ipairs(EVENT_DEFS) do
+			if def.name == val or def.id == val then return def end
+		end
+		return nil
+	end
+
+	local function getSelectedEventDef()
+		return getEventDefById(eventsState.selectedId)
+	end
+
+	local function countEnabledEventFarms()
+		local n = 0
+		for id, on in pairs(eventsState.enabledIds) do
+			if on then
+				local def = getEventDefById(id)
+				if def and def.supportsFarm then n += 1 end
+			end
+		end
+		return n
 	end
 
 	local function setEventStatus(txt, col)
@@ -19502,25 +19911,24 @@ end)()
 	local function syncEventButtonUI()
 		local t = getEventsTab()
 		if not t or not t.eventFarmBtn then return end
-		local def = getSelectedEventDef()
-		if not def or not def.supportsFarm then
-			t.eventFarmBtn.Text = "No Event Farm Selected"
+		local cnt = countEnabledEventFarms()
+		if cnt == 0 then
+			t.eventFarmBtn.Text = "Select Event Farms Above"
 			t.eventFarmBtn.BackgroundColor3 = C_ROW_HOT
 			t.eventFarmBtn.TextColor3 = C_SUB
 		elseif eventsState.running then
-			t.eventFarmBtn.Text = "Stop " .. def.name .. " Farm"
+			t.eventFarmBtn.Text = string.format("Stop Active Event Farms (%d)", cnt)
 			t.eventFarmBtn.BackgroundColor3 = C_ERR
 			t.eventFarmBtn.TextColor3 = C_TEXT
 		else
-			t.eventFarmBtn.Text = "Start " .. def.name .. " Farm"
+			t.eventFarmBtn.Text = string.format("Start Active Event Farms (%d)", cnt)
 			t.eventFarmBtn.BackgroundColor3 = C_ACCENT
 			t.eventFarmBtn.TextColor3 = C_TEXT
 		end
 	end
 
 	local function setEventFarmRunning(shouldRun)
-		local def = getSelectedEventDef()
-		if not def or not def.supportsFarm then
+		if countEnabledEventFarms() == 0 then
 			shouldRun = false
 		else
 			shouldRun = (shouldRun == true)
@@ -19534,17 +19942,18 @@ end)()
 
 		if shouldRun then
 			eventsState.m1ComboCount = 0
-			setEventStatus("Status: Looking for " .. def.name .. " targets...", C_WARN)
+			eventsState.lastSnowQuestTryAt = 0
+			eventsState.snowQuestCooldownUntil = 0
+			eventsState.wasSnowQuestActive = false
+			setEventStatus(string.format("Status: Watching %d event farm(s)...", countEnabledEventFarms()), C_WARN)
 		else
 			eventsState.activeTarget = nil
+			eventsState.activeDefId = nil
+			eventsState.activePickupPos = nil
 			if appMod.combat and appMod.combat.releaseLock then
 				appMod.combat.releaseLock(eventsState)
 			end
-			if def and def.supportsFarm then
-				setEventStatus("Status: Stopped | Clears: " .. tostring(eventsState.completedCount), C_SUB)
-			else
-				setEventStatus("", C_SUB)
-			end
+			setEventStatus("Status: Stopped | Clears: " .. tostring(eventsState.completedCount), C_SUB)
 		end
 	end
 
@@ -19559,19 +19968,37 @@ end)()
 		return opts
 	end
 
-	appMod.selectEventByName = function(name)
-		if eventsState.running then
-			setEventFarmRunning(false)
-		end
-		local chosen = nil
+	appMod.getFarmableEventOptions = function()
+		local opts = {}
 		for _, def in ipairs(EVENT_DEFS) do
-			if def.name == name or def.id == name then
-				chosen = def
-				break
+			if def.supportsFarm then
+				table.insert(opts, def.name)
 			end
 		end
+		return opts
+	end
+
+	appMod.setEnabledEventFarms = function(sel)
+		table.clear(eventsState.enabledIds)
+		if type(sel) == "table" then
+			for k, v in pairs(sel) do
+				local key = (type(k) == "number" and type(v) == "string") and v or (v == true and k or nil)
+				local def = key and getEventDefByNameOrId(key)
+				if def and def.supportsFarm then
+					eventsState.enabledIds[def.id] = true
+				end
+			end
+		end
+		if countEnabledEventFarms() == 0 and eventsState.running then
+			setEventFarmRunning(false)
+		else
+			syncEventButtonUI()
+		end
+	end
+
+	appMod.selectEventByName = function(name)
+		local chosen = getEventDefByNameOrId(name)
 		eventsState.selectedId = chosen and chosen.id or nil
-		eventsState.completedCount = 0
 		if chosen and chosen.latchMode then
 			eventsState.latchMode = chosen.latchMode
 		end
@@ -19619,20 +20046,26 @@ end)()
 	appMod.isEventFarmRunning = function() return eventsState.running == true end
 	appMod.setEventFarmRunning = setEventFarmRunning
 	appMod.toggleEventFarm = function()
-		local def = getSelectedEventDef()
-		if not def or not def.supportsFarm then
-			setEventStatus("Select an active seasonal event first.", C_SUB)
+		if countEnabledEventFarms() == 0 then
+			setEventStatus("Select at least one event farm in the multi-select box.", C_SUB)
 			return
 		end
 		setEventFarmRunning(not eventsState.running)
 	end
 	appMod.setEventLatchDistance = function(val)
-		eventsState.latchDistance = math.clamp(tonumber(val) or 5.7, 1.5, 12.0)
+		eventsState.latchDistance = math.clamp(tonumber(val) or 7.0, 1.5, 12.0)
 	end
 	appMod.serializeEventsConfig = function()
 		local t = getEventsTab()
+		local enabledList = {}
+		for _, id in ipairs(EVENT_FARM_PRIORITY) do
+			if eventsState.enabledIds[id] then
+				table.insert(enabledList, id)
+			end
+		end
 		return {
 			selectedEvent = eventsState.selectedId or NONE_LABEL,
+			enabledEvents = enabledList,
 			farmRunning   = eventsState.running == true,
 			latchDistance = (t and t.eventOffsetSlider and t.eventOffsetSlider.getValue()) or eventsState.latchDistance,
 		}
@@ -19647,6 +20080,19 @@ end)()
 				t.eventDrop.setValue(def and def.name or NONE_LABEL, false)
 			end
 		end
+		if type(cfg.enabledEvents) == "table" then
+			local nameMap = {}
+			for _, id in ipairs(cfg.enabledEvents) do
+				local def = getEventDefByNameOrId(id)
+				if def and def.supportsFarm then
+					nameMap[def.name] = true
+				end
+			end
+			appMod.setEnabledEventFarms(nameMap)
+			if t and t.eventMultiDrop and t.eventMultiDrop.setValue then
+				t.eventMultiDrop.setValue(nameMap, false)
+			end
+		end
 		if cfg.latchDistance ~= nil then
 			if t and t.eventOffsetSlider then
 				t.eventOffsetSlider.setValue(cfg.latchDistance)
@@ -19658,6 +20104,45 @@ end)()
 			setEventFarmRunning(cfg.farmRunning == true)
 		end
 		if t and t.rebuild then t.rebuild() end
+	end
+
+	local function getPickupPromptPos(item, pp)
+		if pp and pp.Parent and pp.Parent:IsA("BasePart") then
+			return pp.Parent.Position
+		end
+		local okP, piv = pcall(function() return item:GetPivot().Position end)
+		return okP and piv or nil
+	end
+
+	local function pickActivePickupTarget(def, myPos)
+		if not def or not def.isPickupFarm or type(def.getContainer) ~= "function" then return nil end
+		local container = def.getContainer()
+		if not container then return nil end
+		local matchFn = def.matchFarm or def.match
+		local bestItem, bestPp, bestPos, bestDist = nil, nil, nil, math.huge
+		local now = os.clock()
+		for _, item in ipairs(container:GetChildren()) do
+			local skipUntil = eventsState.failedPickupUntil and eventsState.failedPickupUntil[item]
+			if skipUntil and now < skipUntil then
+				continue
+			end
+			if matchFn(item) then
+				local pp = item:FindFirstChild("WorldEventPickup", true)
+				if pp and pp:IsA("ProximityPrompt") and pp.Enabled then
+					local pos = getPickupPromptPos(item, pp)
+					if pos then
+						local d = myPos and (pos - myPos).Magnitude or 0
+						if d < bestDist then
+							bestDist = d
+							bestItem = item
+							bestPp = pp
+							bestPos = pos
+						end
+					end
+				end
+			end
+		end
+		return bestItem, bestPp, bestPos
 	end
 
 	local function pickActiveEventTarget(def)
@@ -19694,23 +20179,128 @@ end)()
 		return bestModel, bestHrp, bestHum
 	end
 
+	local function applyUndergroundPickupStealth(char, hrp, pickupPos, maxActivationDist)
+		local savedDist = eventsState.latchDistance
+		local maxSafe = math.max(2.5, math.min(3.8, (tonumber(maxActivationDist) or 7) - 1.5))
+		eventsState.latchMode = "Below (Face Up)"
+		eventsState.latchDistance = math.clamp(savedDist, 2.5, maxSafe)
+		appMod.combat.applyLatch(eventsState, char, hrp, CFrame.new(pickupPos))
+		eventsState.latchDistance = savedDist
+	end
+
+	local function hasSnowballQuestActive()
+		local qg = PlayerGui:FindFirstChild("Quests")
+		if not qg then return false end
+		for _, d in ipairs(qg:GetDescendants()) do
+			if d:IsA("TextLabel") and d.Visible then
+				local tl = string.lower(tostring(d.Text or ""))
+				if tl:find("snowman", 1, true) or tl:find("snowmen", 1, true) or tl:find("snowball", 1, true) then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	local function tryGrabSnowballQuestIfNeeded(hrp)
+		if not eventsState.enabledIds["evil_snowmen"] then return false end
+		local activeNow = hasSnowballQuestActive()
+		if activeNow then
+			eventsState.wasSnowQuestActive = true
+			return false
+		end
+		-- If the quest just transitioned from active -> gone, it was completed (now on cooldown)
+		if eventsState.wasSnowQuestActive then
+			eventsState.wasSnowQuestActive = false
+			eventsState.snowQuestCooldownUntil = os.clock() + 300.0
+			return false
+		end
+		local now = os.clock()
+		if now < (eventsState.snowQuestCooldownUntil or 0) then
+			return false
+		end
+		if (now - (eventsState.lastSnowQuestTryAt or 0)) < 25.0 then
+			return false
+		end
+		eventsState.lastSnowQuestTryAt = now
+		local rem = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("Quest")
+		if not rem then return false end
+		appMod.combat.releaseLock(eventsState)
+		setEventStatus("Status: Grabbing Evil Snowmen quest...", C_WARN)
+		local npcPos = Vector3.new(-173, 21, 1112)
+		if not hrp or (hrp.Position - npcPos).Magnitude > 11 then
+			teleportToPosition(npcPos)
+			task.wait(0.28)
+		end
+		pcall(function() rem:FireServer("Start Quest", "SNOWBALL_FIGHT") end)
+		-- Wait up to 1.2s to verify if the server actually accepted the quest
+		local waitEnd = os.clock() + 1.2
+		while os.clock() < waitEnd and eventsState.running do
+			if hasSnowballQuestActive() then
+				eventsState.wasSnowQuestActive = true
+				eventsState.snowQuestCooldownUntil = 0
+				return true
+			end
+			task.wait(0.08)
+		end
+		-- Not accepted -> quest is on cooldown (daily/repeat CD); back off 5m so we never spam Nice Snowman
+		eventsState.snowQuestCooldownUntil = os.clock() + 300.0
+		return true
+	end
+
+	local function pickNextEnabledEventWork(myPos)
+		for _, id in ipairs(EVENT_FARM_PRIORITY) do
+			if eventsState.enabledIds[id] then
+				-- Evil Snowmen is strictly lowest priority AND only runs if the quest is active (not on cooldown)
+				if id == "evil_snowmen" then
+					local qActive = hasSnowballQuestActive()
+					if not qActive and os.clock() < (eventsState.snowQuestCooldownUntil or 0) then
+						continue
+					end
+				end
+				local def = getEventDefById(id)
+				if def and def.supportsFarm then
+					if def.isPickupFarm then
+						local item, pp, pos = pickActivePickupTarget(def, myPos)
+						if item and pp and pos then
+							return def, "pickup", item, pp, pos
+						end
+					else
+						local model, tHrp, tHum = pickActiveEventTarget(def)
+						if model and tHrp and tHum then
+							return def, "combat", model, tHrp, tHum
+						end
+					end
+				end
+			end
+		end
+		return nil
+	end
+
 	RunService.Heartbeat:Connect(function()
 		if not isInstanceAlive() then return end
 		if not eventsState.running then return end
 		if not appMod.combat then return end
-		local def = getSelectedEventDef()
-		if not def or not def.supportsFarm or def.isPickupFarm then return end
 
 		local char = LocalPlayer.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		if not char or not hrp or not hum or hum.Health <= 0 then return end
+
+		local activeDef = getEventDefById(eventsState.activeDefId)
+		if activeDef and activeDef.isPickupFarm and eventsState.activePickupPos then
+			local maxDist = eventsState.activePickupMaxDist or 7
+			applyUndergroundPickupStealth(char, hrp, eventsState.activePickupPos, maxDist)
+			return
+		end
+
+		if not activeDef or activeDef.isPickupFarm then return end
 		if appMod.combat.isStandSummoned and not appMod.combat.isStandSummoned(char) then return end
 
-		local targetModel, tHrp, tHum = pickActiveEventTarget(def)
+		local targetModel, tHrp, tHum = pickActiveEventTarget(activeDef)
 		if not targetModel or not tHrp or not tHum then return end
 
-		eventsState.latchMode = def.latchMode or "Below (Face Up)"
+		eventsState.latchMode = activeDef.latchMode or "Below (Face Up)"
 		appMod.combat.applyLatch(eventsState, char, hrp, tHrp.CFrame)
 	end)
 
@@ -19731,17 +20321,18 @@ end)()
 					eventsState.completedCount += 1
 					eventsState.activeTarget = nil
 					prevModel = nil
-					appMod.combat.releaseLock(eventsState)
+					eventsState.m1ComboCount = 0
+					eventsState.attackBusyUntil = 0
 				end
 			elseif prevModel and not prevModel.Parent then
 				eventsState.completedCount += 1
 				eventsState.activeTarget = nil
 				prevModel = nil
-				appMod.combat.releaseLock(eventsState)
+				eventsState.m1ComboCount = 0
+				eventsState.attackBusyUntil = 0
 			end
 
-			local def = getSelectedEventDef()
-			if not eventsState.running or not def or not def.supportsFarm then
+			if not eventsState.running or countEnabledEventFarms() == 0 then
 				if eventsState.running then setEventFarmRunning(false) end
 				waitDur = 0.35
 				continue
@@ -19751,67 +20342,150 @@ end)()
 			local hrp = char and char:FindFirstChild("HumanoidRootPart")
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			if not char or not hrp or not hum or hum.Health <= 0 then
+				eventsState.activePickupPos = nil
 				appMod.combat.releaseLock(eventsState)
 				setEventStatus("Status: Waiting for character...", C_WARN)
 				continue
 			end
 
-			if def.isPickupFarm then
-				local container = def.getContainer and def.getContainer()
-				local bestItem, bestPp, bestPos, bestDist = nil, nil, nil, math.huge
-				if container then
-					for _, item in ipairs(container:GetChildren()) do
-						if def.match(item) then
-							local pp = item:FindFirstChild("WorldEventPickup", true)
-							local okP, piv = pcall(function() return item:GetPivot().Position end)
-							if pp and okP and piv then
-								local d = (piv - hrp.Position).Magnitude
-								if d < bestDist then
-									bestDist = d
-									bestItem = item
-									bestPp = pp
-									bestPos = piv
-								end
-							end
-						end
-					end
-				end
-				if not bestItem or not bestPp or not bestPos then
-					setEventStatus("Status: Watching for safe Santa presents... | Opened: " .. tostring(eventsState.completedCount), C_SUB)
-					waitDur = 0.35
+			local def, kind, a, b, c = pickNextEnabledEventWork(hrp.Position)
+			-- Only try grabbing the Snowman quest when NO higher-priority event has work
+			if eventsState.enabledIds["evil_snowmen"] and (not def or def.id == "evil_snowmen") then
+				if tryGrabSnowballQuestIfNeeded(hrp) then
+					waitDur = 0.1
 					continue
 				end
-				setEventStatus("Status: Opening " .. tostring(bestItem.Name) .. " Present... | Opened: " .. tostring(eventsState.completedCount), C_OK)
-				if (hrp.Position - bestPos).Magnitude > 7 then
-					teleportToPosition(bestPos + Vector3.new(0, 2.5, 0))
-					task.wait(0.22)
+			end
+			if not def then
+				if eventsState.activeTarget ~= nil or eventsState.activePickupPos ~= nil or eventsState.activeDefId ~= nil then
+					eventsState.activeTarget = nil
+					eventsState.activePickupPos = nil
+					eventsState.activeDefId = nil
+					appMod.combat.releaseLock(eventsState)
 				end
-				if bestItem.Parent and bestPp.Parent and bestPp.Enabled then
-					local hold = tonumber(bestPp.HoldDuration) or 1.0
-					pcall(function() bestPp:InputHoldBegin() end)
-					local tEnd = os.clock() + hold + 0.25
-					while os.clock() < tEnd and eventsState.running and bestItem.Parent and bestPp.Parent and bestPp.Enabled do
-						task.wait(0.05)
-					end
-					pcall(function() bestPp:InputHoldEnd() end)
-					task.wait(0.15)
-					if not bestItem.Parent or not bestPp.Enabled then
-						eventsState.completedCount += 1
-					end
+				if eventsState.enabledIds["evil_snowmen"] and os.clock() < (eventsState.snowQuestCooldownUntil or 0) then
+					local remSec = math.max(0, math.floor(eventsState.snowQuestCooldownUntil - os.clock()))
+					setEventStatus(string.format("Status: Watching (%d active) | Snow Quest CD: %ds | Clears: %d",
+						countEnabledEventFarms(), remSec, eventsState.completedCount), C_SUB)
+				else
+					setEventStatus(string.format("Status: Watching %d event farm(s)... | Clears: %d",
+						countEnabledEventFarms(), eventsState.completedCount), C_SUB)
 				end
-				waitDur = 0.15
+				waitDur = 0.25
 				continue
 			end
 
-			local targetModel, tHrp, tHum = pickActiveEventTarget(def)
-			if not targetModel or not tHrp or not tHum then
-				if eventsState.activeTarget ~= nil then
-					eventsState.activeTarget = nil
-					appMod.combat.releaseLock(eventsState)
+			-- Preempt Evil Snowmen immediately whenever a higher-priority event appears
+			if eventsState.activeDefId == "evil_snowmen" and def.id ~= "evil_snowmen" then
+				eventsState.activeTarget = nil
+				eventsState.m1ComboCount = 0
+				eventsState.attackBusyUntil = 0
+			end
+
+			eventsState.activeDefId = def.id
+
+			if kind == "pickup" then
+				local bestItem, bestPp, bestPos = a, b, c
+				eventsState.activeTarget = nil
+				local remCount = 0
+				local pCont = def.getContainer and def.getContainer()
+				if pCont then
+					local mFn = def.matchFarm or def.match
+					for _, ci in ipairs(pCont:GetChildren()) do
+						if mFn(ci) then remCount += 1 end
+					end
 				end
-				setEventStatus("Status: Waiting for " .. def.name .. "... | Clears: " .. tostring(eventsState.completedCount), C_SUB)
+
+				-- Santa Presents: use proven upright teleport + real InputHoldBegin/End (server rejects underground/fireproximityprompt)
+				if def.id == "santa_presents" then
+					eventsState.activePickupPos = nil
+					appMod.combat.releaseLock(eventsState)
+					setEventStatus(string.format("Status: Opening %s Present (%d left)... | Clears: %d",
+						tostring(bestItem.Name), remCount, eventsState.completedCount), C_OK)
+					if (hrp.Position - bestPos).Magnitude > 7 then
+						teleportToPosition(bestPos + Vector3.new(0, 2.5, 0))
+						task.wait(0.25)
+					end
+					if bestItem.Parent and bestPp.Parent and bestPp.Enabled and eventsState.running then
+						local hold = tonumber(bestPp.HoldDuration) or 1.0
+						pcall(function() bestPp:InputHoldBegin() end)
+						local tEnd = os.clock() + hold + 0.35
+						while os.clock() < tEnd and eventsState.running and bestItem.Parent and bestPp.Parent and bestPp.Enabled do
+							task.wait(0.05)
+						end
+						pcall(function() bestPp:InputHoldEnd() end)
+						task.wait(0.15)
+						if not bestItem.Parent or not bestPp.Parent or not bestPp.Enabled then
+							eventsState.completedCount += 1
+							if eventsState.failedPickupUntil then
+								eventsState.failedPickupUntil[bestItem] = nil
+							end
+						elseif eventsState.failedPickupUntil then
+							eventsState.failedPickupUntil[bestItem] = os.clock() + 10.0
+						end
+					end
+					waitDur = 0.12
+					continue
+				end
+
+				eventsState.activePickupPos = bestPos
+				eventsState.activePickupMaxDist = tonumber(bestPp.MaxActivationDistance) or 7
+				local label = string.format("Digging Snow Pile (%d left, stealth)", remCount)
+				setEventStatus(string.format("Status: %s... | Clears: %d", label, eventsState.completedCount), C_OK)
+
+				local arriveDist = (hrp.Position - bestPos).Magnitude
+				applyUndergroundPickupStealth(char, hrp, bestPos, eventsState.activePickupMaxDist)
+				-- Longer settle after cross-map warp so server registers position before prompt fires
+				local settleEnd = os.clock() + ((arriveDist > 12) and 0.45 or 0.08)
+				while os.clock() < settleEnd and eventsState.running and bestItem.Parent and bestPp.Parent and bestPp.Enabled do
+					local curPos = getPickupPromptPos(bestItem, bestPp) or bestPos
+					eventsState.activePickupPos = curPos
+					applyUndergroundPickupStealth(char, hrp, curPos, eventsState.activePickupMaxDist)
+					task.wait(0.03)
+				end
+
+				if bestItem.Parent and bestPp.Parent and bestPp.Enabled and eventsState.running then
+					local hold = tonumber(bestPp.HoldDuration) or 0.35
+					if type(fireproximityprompt) == "function" then
+						for _ = 1, 3 do
+							if not (bestItem.Parent and bestPp.Parent and bestPp.Enabled and eventsState.running) then break end
+							pcall(fireproximityprompt, bestPp)
+							local tEnd = os.clock() + math.max(0.50, hold + 0.20)
+							while os.clock() < tEnd and eventsState.running and bestItem.Parent and bestPp.Parent and bestPp.Enabled do
+								local curPos = getPickupPromptPos(bestItem, bestPp) or bestPos
+								eventsState.activePickupPos = curPos
+								applyUndergroundPickupStealth(char, hrp, curPos, eventsState.activePickupMaxDist)
+								task.wait(0.03)
+							end
+						end
+					else
+						pcall(function() bestPp:InputHoldBegin() end)
+						local tEnd = os.clock() + hold + 0.50
+						while os.clock() < tEnd and eventsState.running and bestItem.Parent and bestPp.Parent and bestPp.Enabled do
+							local curPos = getPickupPromptPos(bestItem, bestPp) or bestPos
+							eventsState.activePickupPos = curPos
+							applyUndergroundPickupStealth(char, hrp, curPos, eventsState.activePickupMaxDist)
+							task.wait(0.03)
+						end
+						pcall(function() bestPp:InputHoldEnd() end)
+					end
+					if not bestItem.Parent or not bestPp.Parent or not bestPp.Enabled then
+						eventsState.completedCount += 1
+						if eventsState.failedPickupUntil then
+							eventsState.failedPickupUntil[bestItem] = nil
+						end
+					elseif eventsState.failedPickupUntil then
+						-- Longer backoff on genuinely stuck/stale prompts so we don't pinball across the map
+						eventsState.failedPickupUntil[bestItem] = os.clock() + 15.0
+					end
+				end
+				eventsState.activePickupPos = nil
+				waitDur = 0.05
 				continue
 			end
+
+			eventsState.activePickupPos = nil
+			local targetModel, tHrp, tHum = a, b, c
 
 			if appMod.combat.getEquippedStand and appMod.combat.isStandSummoned and appMod.combat.ensureStandSummon then
 				if appMod.combat.getEquippedStand() ~= "" and not appMod.combat.isStandSummoned(char) then
@@ -19837,15 +20511,17 @@ end)()
 			waitDur = 0.03
 			local hpCur = math.floor(tHum.Health + 0.5)
 			local hpMax = math.max(1, math.floor(tHum.MaxHealth + 0.5))
+			local dispName = (def.getDisplayName and def.getDisplayName(targetModel)) or targetModel.Name
 			setEventStatus(string.format("Fighting %s | HP: %d/%d | Clears: %d",
-				appMod.getEventDisplayName(targetModel), hpCur, hpMax, eventsState.completedCount), C_OK)
+				dispName, hpCur, hpMax, eventsState.completedCount), C_OK)
 
 			appMod.combat.runComboStep(eventsState, char, hrp, targetModel, tHrp)
 			if tHum.Health <= 0 then
 				eventsState.completedCount += 1
 				eventsState.activeTarget = nil
 				prevModel = nil
-				appMod.combat.releaseLock(eventsState)
+				eventsState.m1ComboCount = 0
+				eventsState.attackBusyUntil = 0
 			end
 		end
 	end)
@@ -25697,6 +26373,3 @@ appMod.autoLoadConfig()
 		end
 	end)
 end)()
-		end)()
-	end
-end
