@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v161 + SBR v57)
+-- Stand Out • Merged Universal Script (Main Game v162 + SBR v57)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -7561,7 +7561,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v161"
+_G.StandOut_Version = "v162"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -23417,19 +23417,35 @@ end)()
 		return nil
 	end
 
+	local function getBigChopFallbackPos()
+		local aqp = LocalPlayer:FindFirstChild("AvailableQuestPoints")
+		local bcPt = aqp and aqp:FindFirstChild("AvailableQuest_BIG_CHOP_DAILY_GARDEN")
+		if bcPt and bcPt:IsA("Vector3Value") then
+			return bcPt.Value
+		end
+		return Vector3.new(-1759.73, 30.3, 805.64)
+	end
+
 	local function buyGardenSupplies(gardenRem, needPot, needDirt)
 		if not needPot and not needDirt then return true end
 		local wsGame = workspace:FindFirstChild("Game")
 		local npcs = wsGame and wsGame:FindFirstChild("NPCs")
 		local bigChop = npcs and npcs:FindFirstChild("Big Chop")
-		if not bigChop then return false end
-
-		local bcPos = getModelPos(bigChop)
+		local bcPos = (bigChop and getModelPos(bigChop)) or getBigChopFallbackPos()
 		local ch = LocalPlayer.Character
 		local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
 		if bcPos and hrp and (hrp.Position - bcPos).Magnitude > 14 then
+			setStoryStatus("Status: Going to Big Chop's garden shop...", C_OK)
 			teleportToPosition(bcPos + Vector3.new(0, 3, 4))
-			task.wait(0.25)
+			pcall(function() LocalPlayer:RequestStreamAroundAsync(bcPos) end)
+			task.wait(0.45)
+			bigChop = npcs and npcs:FindFirstChild("Big Chop")
+		end
+		if not bigChop then
+			if bcPos then pcall(function() LocalPlayer:RequestStreamAroundAsync(bcPos) end) end
+			setStoryStatus("Status: Loading Big Chop's shop...", C_WARN)
+			task.wait(0.4)
+			return false
 		end
 
 		storyState.gardenShopToken = nil
@@ -23444,7 +23460,10 @@ end)()
 		end
 		local tok = storyState.gardenShopToken
 		local rot = storyState.gardenShopRot
-		if not tok then return false end
+		if not tok then
+			setStoryStatus("Status: Garden shop busy, retrying...", C_WARN)
+			return false
+		end
 
 		local reqIdx = 0
 		local function doBuy(id, label)
@@ -23472,6 +23491,9 @@ end)()
 	end
 
 	local function handleGardenStoryStep(skipWaitIfGrowing)
+		if skipWaitIfGrowing and storyState.gardenGrowingUntil and os.clock() < storyState.gardenGrowingUntil then
+			return false
+		end
 		if (os.clock() - (storyState.lastGardenAt or 0)) < 0.75 then return true end
 		storyState.lastGardenAt = os.clock()
 
@@ -23484,25 +23506,39 @@ end)()
 		local wsGame = workspace:FindFirstChild("Game")
 		local gardenFolder = wsGame and wsGame:FindFirstChild("Gardening")
 		local potsFolder = gardenFolder and gardenFolder:FindFirstChild("Pots")
-		local myPot = nil
-		if potsFolder then
-			for _, p in ipairs(potsFolder:GetChildren()) do
-				if p:GetAttribute("OwnerUserId") == LocalPlayer.UserId then
-					myPot = p
-					break
-				end
-			end
-		end
-
 		local ch = LocalPlayer.Character
 		local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
 		if not hrp then return true end
+
+		local function findMyPot()
+			if not potsFolder then return nil end
+			for _, p in ipairs(potsFolder:GetChildren()) do
+				if p:GetAttribute("OwnerUserId") == LocalPlayer.UserId then
+					return p
+				end
+			end
+			return nil
+		end
+
+		local myPot = findMyPot()
+		if not myPot then
+			local bcFallback = getBigChopFallbackPos()
+			if (hrp.Position - bcFallback).Magnitude > 140 then
+				setStoryStatus("Status: Traveling to Big Chop's garden...", C_OK)
+				teleportToPosition(bcFallback + Vector3.new(0, 3, 4))
+				pcall(function() LocalPlayer:RequestStreamAroundAsync(bcFallback) end)
+				task.wait(0.55)
+				myPot = findMyPot()
+			end
+		end
 
 		if not myPot then
 			local potItem = findInvItem("Garden Pot")
 			local dirtItem = findInvItem("Dirt Bag")
 			if not potItem or not dirtItem then
-				buyGardenSupplies(gardenRem, not potItem, not dirtItem)
+				if not buyGardenSupplies(gardenRem, not potItem, not dirtItem) then
+					return (not skipWaitIfGrowing)
+				end
 				return true
 			end
 
@@ -23538,12 +23574,6 @@ end)()
 			return true
 		end
 
-		local potPos = getModelPos(myPot)
-		if potPos and (hrp.Position - potPos).Magnitude > 10 then
-			teleportToPosition(potPos + Vector3.new(0, 3, 3))
-			task.wait(0.25)
-		end
-
 		local stage = tostring(myPot:GetAttribute("Stage") or "Empty")
 		local hasDirt = myPot:GetAttribute("HasDirt") == true
 		local endsAt = tonumber(myPot:GetAttribute("GrowthEndsAt"))
@@ -23551,24 +23581,47 @@ end)()
 		local tok = myPot:GetAttribute("GrowingToken") or (storyState.gardenSession and storyState.gardenSession.Token)
 
 		if stage == "Growing" then
+			storyState.gardenGrowingUntil = os.clock() + math.max(2, remSec)
 			if skipWaitIfGrowing then
 				return false
+			end
+			local potPos = getModelPos(myPot)
+			if potPos and (hrp.Position - potPos).Magnitude > 10 then
+				teleportToPosition(potPos + Vector3.new(0, 3, 3))
+				task.wait(0.25)
 			end
 			setStoryStatus(string.format("Status: Growing crop (%ds remaining)...", math.max(0, math.ceil(remSec))), C_OK)
 			return true
 		end
+		storyState.gardenGrowingUntil = nil
+
+		local potPos = getModelPos(myPot)
+		if potPos and (hrp.Position - potPos).Magnitude > 10 then
+			teleportToPosition(potPos + Vector3.new(0, 3, 3))
+			task.wait(0.25)
+		end
 
 		if stage == "Empty" and not hasDirt and not findInvItem("Dirt Bag") then
+			storyState.gardenSession = nil
 			buyGardenSupplies(gardenRem, false, true)
 			return true
 		end
+
+		local potInUse = (myPot:GetAttribute("InUse") == true)
+		local potTokAttr = myPot:GetAttribute("GrowingToken")
+		if not potInUse and not potTokAttr then
+			storyState.gardenSession = nil
+		elseif stage == "Ready" and storyState.gardenSession and storyState.gardenSession.Kind and storyState.gardenSession.Kind ~= "Harvest" then
+			storyState.gardenSession = nil
+		end
+		tok = potTokAttr or (storyState.gardenSession and storyState.gardenSession.Token)
 
 		if not tok then
 			local workPp = myPot:FindFirstChild("GardenWork", true)
 			if workPp and workPp:IsA("ProximityPrompt") and workPp.Enabled then
 				setStoryStatus("Status: Interacting with Garden Pot...", C_OK)
 				firePromptObj(workPp)
-				task.wait(0.5)
+				task.wait(0.55)
 				tok = myPot:GetAttribute("GrowingToken") or (storyState.gardenSession and storyState.gardenSession.Token)
 			end
 		end
@@ -23588,6 +23641,9 @@ end)()
 				task.wait(0.2)
 			end
 			task.wait(0.4)
+			if not myPot:GetAttribute("InUse") and not myPot:GetAttribute("GrowingToken") then
+				storyState.gardenSession = nil
+			end
 			return true
 		elseif not hasDirt or sess.Kind == "Dirt" then
 			setStoryStatus("Status: Pouring dirt into pot...", C_OK)
@@ -23807,7 +23863,18 @@ end)()
 		pcall(function() custMod = require(LocalPlayer.PlayerScripts.Core.Vehicles.Customization) end)
 		local wsG = workspace:FindFirstChild("Game")
 		local vehs = wsG and wsG:FindFirstChild("Vehicles")
-		local copCar = vehs and vehs:FindFirstChild("Cop Car")
+		local copCar = nil
+		if vehs then
+			for _, v in ipairs(vehs:GetChildren()) do
+				if v.Name == "Cop Car" and v:GetAttribute("QuestVehicleOwner") == LocalPlayer.UserId then
+					copCar = v
+					break
+				end
+			end
+			if not copCar then
+				copCar = vehs:FindFirstChild("Cop Car")
+			end
+		end
 		if custMod and custMod.IsQuestCopCarParked() then
 			if hm and hm.Sit then
 				if vehRem and copCar then
@@ -23816,6 +23883,36 @@ end)()
 					hm.Sit = false
 				end
 				task.wait(0.6)
+			end
+			if not storyState.lennyScrapSince then
+				storyState.lennyScrapSince = os.clock()
+			elseif (os.clock() - storyState.lennyScrapSince) >= 3.2 and copCar and hrp and hm then
+				-- Self-heal if server still thinks lift/car is misaligned ("Clear the lift first.")
+				storyState.lennyScrapSince = os.clock()
+				local seatR = copCar:FindFirstChild("DriverSeat", true) or copCar:FindFirstChildOfClass("VehicleSeat", true)
+				if seatR then
+					teleportToPosition(seatR.Position + Vector3.new(0, 1.8, 0))
+					local vbR = seatR:FindFirstChild("VehicleBoard")
+					local wR = os.clock()
+					while storyState.running and vbR and not vbR.Enabled and (os.clock() - wR) < 0.85 do
+						task.wait(0.08)
+					end
+					if vbR and vbR:IsA("ProximityPrompt") and type(fireproximityprompt) == "function" then
+						pcall(fireproximityprompt, vbR)
+						task.wait(0.85)
+					end
+					local destR = Vector3.new(-570.867, 18.5, 1279.974)
+					pcall(function() copCar:PivotTo(CFrame.new(destR)) end)
+					for _, pt in ipairs(copCar:GetDescendants()) do
+						if pt:IsA("BasePart") then
+							pt.AssemblyLinearVelocity = Vector3.zero
+							pt.AssemblyAngularVelocity = Vector3.zero
+						end
+					end
+					task.wait(0.8)
+					if vehRem then pcall(function() vehRem:FireServer("Exit", copCar) end) end
+					task.wait(0.75)
+				end
 			end
 			local lenny = wsG and wsG:FindFirstChild("NPCs") and wsG.NPCs:FindFirstChild("Lenny")
 			local lPos = lenny and getModelPos(lenny) or Vector3.new(-518.26, 20.69, 1249.71)
@@ -23828,6 +23925,7 @@ end)()
 			task.wait(0.9)
 			return true
 		end
+		storyState.lennyScrapSince = nil
 		if not copCar and hrp then
 			local carSpot = LocalPlayer:GetAttribute("LennyCopCarTarget") or Vector3.new(-428, 17.5, 1534)
 			if typeof(carSpot) == "Vector3" then
@@ -23844,11 +23942,18 @@ end)()
 			if not isDriver then
 				setStoryStatus("Status: Entering Cop Car...", C_OK)
 				local seatPos = seat and seat.Position or copCar:GetPivot().Position
-				teleportToPosition(seatPos + Vector3.new(-3, 2, 0))
-				task.wait(0.55)
+				teleportToPosition(seatPos + Vector3.new(0, 1.8, 0))
 				local vb = seat and seat:FindFirstChild("VehicleBoard")
+				local w0 = os.clock()
+				while storyState.running and vb and not vb.Enabled and (os.clock() - w0) < 0.75 do
+					task.wait(0.08)
+				end
 				if vb and vb:IsA("ProximityPrompt") then
-					firePromptObj(vb)
+					if type(fireproximityprompt) == "function" then
+						pcall(fireproximityprompt, vb)
+					else
+						firePromptObj(vb)
+					end
 					task.wait(0.9)
 				elseif seat then
 					pcall(function() seat:Sit(hm) end)
@@ -23878,7 +23983,13 @@ end)()
 				task.wait(0.05)
 			end
 			pcall(function() copCar:PivotTo(CFrame.new(dest)) end)
-			task.wait(0.55)
+			for _, pt in ipairs(copCar:GetDescendants()) do
+				if pt:IsA("BasePart") then
+					pt.AssemblyLinearVelocity = Vector3.zero
+					pt.AssemblyAngularVelocity = Vector3.zero
+				end
+			end
+			task.wait(0.8)
 			if vehRem then
 				pcall(function() vehRem:FireServer("Exit", copCar) end)
 			end
