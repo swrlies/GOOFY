@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v155 + SBR v57)
+-- Stand Out • Merged Universal Script (Main Game v156 + SBR v57)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -7561,7 +7561,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v155"
+_G.StandOut_Version = "v156"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -26668,55 +26668,69 @@ end
 		end)
 	end
 
-	local function tryNotify(inst)
+	local function getWatchContainers()
+		local g = workspace:FindFirstChild("Game")
+		if not g then return {} end
+		local out = {}
+		local si = g:FindFirstChild("SpawnedItems")
+		if si then table.insert(out, si) end
+		local wed = g:FindFirstChild("WorldEventDrops")
+		if wed then table.insert(out, wed) end
+		return out
+	end
+
+	local function getWorldItemPos(inst)
+		if inst:IsA("BasePart") then return inst.Position end
+		if inst:IsA("Model") then
+			local ok, piv = pcall(function() return inst:GetPivot().Position end)
+			if ok and piv then return piv end
+			local bp = inst:FindFirstChildWhichIsA("BasePart", true)
+			return bp and bp.Position or nil
+		end
+		if inst:IsA("Tool") then
+			local h = inst:FindFirstChild("Handle") or inst:FindFirstChildWhichIsA("BasePart", true)
+			return h and h.Position or nil
+		end
+		return nil
+	end
+
+	local function tryNotifyWorldSpawn(inst)
 		if not isInstanceAlive() then return end
+		if not (inst:IsA("Model") or inst:IsA("BasePart") or inst:IsA("Tool")) then return end
 		if not isWatched(inst.Name) then return end
 		if pendingGuard[inst] then return end
 		pendingGuard[inst] = true
-		task.delay(0.15, function() pendingGuard[inst] = nil end)
+		task.delay(0.25, function() pendingGuard[inst] = nil end)
+		sendWebhookNotif(inst.Name, getWorldItemPos(inst))
+	end
 
-		local pos = nil
-		if inst:IsA("BasePart") then
-			pos = inst.Position
-		elseif inst:IsA("Model") then
-			local ok, piv = pcall(function() return inst:GetPivot().Position end)
-			pos = ok and piv or nil
+	local hookedContainers = {}
+	local function hookWatchContainer(cont)
+		if not cont or hookedContainers[cont] then return end
+		hookedContainers[cont] = true
+		for _, ch in ipairs(cont:GetChildren()) do
+			tryNotifyWorldSpawn(ch)
 		end
-		sendWebhookNotif(inst.Name, pos)
-	end
-
-	-- Also fire when a part is added whose *parent model* has a watched name
-	local function tryNotifyParent(inst)
-		if not isInstanceAlive() then return end
-		local par = inst.Parent
-		if not par or not par:IsA("Model") then return end
-		if not isWatched(par.Name) then return end
-		if pendingGuard[par] then return end
-		pendingGuard[par] = true
-		task.delay(0.15, function() pendingGuard[par] = nil end)
-		local ok, pos = pcall(function() return par:GetPivot().Position end)
-		sendWebhookNotif(par.Name, ok and pos or nil)
-	end
-
-	workspace.DescendantAdded:Connect(function(inst)
-		if not isInstanceAlive() then return end
-		tryNotify(inst)
-		tryNotifyParent(inst)
-	end)
-
-	-- Scan items already present when this executes
-	task.spawn(function()
-		for _, inst in ipairs(workspace:GetDescendants()) do
+		cont.ChildAdded:Connect(function(ch)
 			if not isInstanceAlive() then return end
-			if isWatched(inst.Name) then
-				local pos = nil
-				if inst:IsA("BasePart") then pos = inst.Position
-				elseif inst:IsA("Model") then
-					local ok, piv = pcall(function() return inst:GetPivot().Position end)
-					pos = ok and piv or nil
+			task.delay(0.05, function()
+				if ch.Parent == cont then
+					tryNotifyWorldSpawn(ch)
 				end
-				sendWebhookNotif(inst.Name, pos)
+			end)
+		end)
+	end
+
+	for _, cont in ipairs(getWatchContainers()) do
+		hookWatchContainer(cont)
+	end
+	local g = workspace:FindFirstChild("Game")
+	if g then
+		g.ChildAdded:Connect(function(ch)
+			if not isInstanceAlive() then return end
+			if ch.Name == "SpawnedItems" or ch.Name == "WorldEventDrops" then
+				hookWatchContainer(ch)
 			end
-		end
-	end)
+		end)
+	end
 end)()
