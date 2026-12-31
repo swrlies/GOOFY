@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v158 + SBR v57)
+-- Stand Out • Merged Universal Script (Main Game v159 + SBR v57)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -7561,7 +7561,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v158"
+_G.StandOut_Version = "v159"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -22717,6 +22717,9 @@ end)()
 		autoCombat = true,
 		autoLight = true,
 		autoHeavy = true,
+		doTrackedSideQuest = true,
+		trackerCycleIdx = 1,
+		lastTrackerCycleAt = 0,
 		m1BeforeMove = 3,
 		m1ComboCount = 0,
 		selectedSkills = {},
@@ -22758,6 +22761,7 @@ end)()
 		autoHuber = nil,
 		autoCombat = nil,
 		autoHeavy = nil,
+		doTrackedSideQuest = nil,
 	}
 
 	local function getQuestsModule()
@@ -22797,13 +22801,21 @@ end)()
 		local objVal = stats and stats:FindFirstChild("QuestObjectives")
 		local activeRaw = activeVal and tostring(activeVal.Value or "") or ""
 		local trackedId = trackedVal and tostring(trackedVal.Value or "") or ""
-		local activeSet = parseCompletedSet(activeRaw)
+		local activeList = {}
+		local activeSet = {}
+		for tok in activeRaw:gmatch("[^,]+") do
+			local clean = tok:gsub("^%s+", ""):gsub("%s+$", "")
+			if clean ~= "" then
+				table.insert(activeList, clean)
+				activeSet[clean] = true
+			end
+		end
 		local completedSet = parseCompletedSet(compVal and compVal.Value or "")
-		local objectives = {}
+		local decodedObjs = nil
 		if objVal and type(objVal.Value) == "string" and objVal.Value ~= "" then
 			local okJ, dec = pcall(function() return HttpService:JSONDecode(objVal.Value) end)
 			if okJ and type(dec) == "table" then
-				objectives = dec[1] or dec
+				decodedObjs = dec
 			end
 		end
 
@@ -22824,9 +22836,33 @@ end)()
 		end
 		local finalId = chain[#chain]
 		local allDone = (#chain > 0) and (doneCount >= #chain or (finalId and completedSet[finalId] == true))
-		local currentId = activeStoryId
-			or (trackedId ~= "" and qMod and qMod.Quests and qMod.Quests[trackedId] and trackedId)
-			or nil
+		if activeSet["P9_19A_DEFEAT_LAND_REGISTRY_GUARDS"] then
+			activeStoryId = "P9_19A_DEFEAT_LAND_REGISTRY_GUARDS"
+		end
+		local currentId = nil
+		if storyState.doTrackedSideQuest and trackedId ~= "" and activeSet[trackedId] and qMod and qMod.Quests and qMod.Quests[trackedId] then
+			currentId = trackedId
+		else
+			currentId = activeStoryId
+				or (trackedId ~= "" and qMod and qMod.Quests and qMod.Quests[trackedId] and trackedId)
+				or nil
+		end
+		local objectives = {}
+		if type(decodedObjs) == "table" then
+			local orderIdx = nil
+			if currentId then
+				for idx, aid in ipairs(activeList) do
+					if aid == currentId then
+						orderIdx = idx
+						break
+					end
+				end
+			end
+			local slot = (orderIdx and decodedObjs[orderIdx]) or decodedObjs[1] or decodedObjs
+			if type(slot) == "table" then
+				objectives = slot
+			end
+		end
 		return {
 			qMod = qMod,
 			chain = chain,
@@ -23121,6 +23157,24 @@ end)()
 			end
 		end
 
+		local wsGameQ = workspace:FindFirstChild("Game")
+		if wsGameQ and type(qid) == "string" and qid ~= "" then
+			for _, fName in ipairs({ "Effects", "QuestInteractables", "NPCs", "StoryActors", "StoryLocations", "Map" }) do
+				local f = wsGameQ:FindFirstChild(fName)
+				if f then
+					for _, d in ipairs(f:GetDescendants()) do
+						if d:IsA("ProximityPrompt") and d.Enabled then
+							local sq = d:GetAttribute("StoryQuestIds")
+							if type(sq) == "string" and sq:find(qid, 1, true) then
+								local p = getModelPos(d.Parent)
+								if p then return p end
+							end
+						end
+					end
+				end
+			end
+		end
+
 		local dataF = LocalPlayer:FindFirstChild("Data")
 		local statsF = dataF and dataF:FindFirstChild("Stats")
 		local trackedVal = statsF and statsF:FindFirstChild("TrackedQuest")
@@ -23143,8 +23197,21 @@ end)()
 		end
 
 		if qDef and type(qDef.Trackers) == "table" then
-			if typeof(qDef.Trackers[1]) == "Vector3" and qDef.Trackers[1].Magnitude > 1 then
-				return qDef.Trackers[1]
+			local vecs = {}
+			for _, tVal in ipairs(qDef.Trackers) do
+				if typeof(tVal) == "Vector3" and tVal.Magnitude > 1 then
+					table.insert(vecs, tVal)
+				end
+			end
+			if #vecs > 1 then
+				if (os.clock() - (storyState.lastTrackerCycleAt or 0)) >= 3.5 then
+					storyState.lastTrackerCycleAt = os.clock()
+					storyState.trackerCycleIdx = ((storyState.trackerCycleIdx or 0) % #vecs) + 1
+				end
+				local idx = math.clamp(storyState.trackerCycleIdx or 1, 1, #vecs)
+				return vecs[idx]
+			elseif #vecs == 1 then
+				return vecs[1]
 			end
 			local npcName = qDef.Trackers[2]
 			if type(npcName) == "string" and npcName ~= "" then
@@ -23840,22 +23907,41 @@ end)()
 			local ch = LocalPlayer.Character
 			local hasRock = ch and ch:FindFirstChild("Lava Rock")
 			if not hasRock then
-				local rems = ReplicatedStorage:FindFirstChild("Remotes")
-				local itemRem = rems and rems:FindFirstChild("Item")
-				if itemRem then
-					pcall(function() itemRem:FireServer("Use", "Lava Rock") end)
-					task.wait(0.25)
-				end
 				local bp = LocalPlayer:FindFirstChild("Backpack")
 				local tool = bp and bp:FindFirstChild("Lava Rock")
 				local hm = ch and ch:FindFirstChildOfClass("Humanoid")
 				if tool and hm then
 					pcall(function() hm:EquipTool(tool) end)
+				elseif (os.clock() - (storyState.lastLavaRockAt or 0)) >= 1.5 then
+					storyState.lastLavaRockAt = os.clock()
+					local rems = ReplicatedStorage:FindFirstChild("Remotes")
+					local itemRem = rems and rems:FindFirstChild("Item")
+					if itemRem then
+						pcall(function() itemRem:FireServer("Use", "Lava Rock") end)
+					end
 				end
 			end
 		elseif qid == "P9_33_COMPLETE_BOUNTIES" then
 			local aqStr = ""
-			local dataF = LocalPlayer:FindFirstChild("Data")
+			local wsGameQ = workspace:FindFirstChild("Game")
+		if wsGameQ and type(qid) == "string" and qid ~= "" then
+			for _, fName in ipairs({ "Effects", "QuestInteractables", "NPCs", "StoryActors", "StoryLocations", "Map" }) do
+				local f = wsGameQ:FindFirstChild(fName)
+				if f then
+					for _, d in ipairs(f:GetDescendants()) do
+						if d:IsA("ProximityPrompt") and d.Enabled then
+							local sq = d:GetAttribute("StoryQuestIds")
+							if type(sq) == "string" and sq:find(qid, 1, true) then
+								local p = getModelPos(d.Parent)
+								if p then return p end
+							end
+						end
+					end
+				end
+			end
+		end
+
+		local dataF = LocalPlayer:FindFirstChild("Data")
 			local statsF = dataF and dataF:FindFirstChild("Stats")
 			local aqVal = statsF and statsF:FindFirstChild("ActiveQuest")
 			if aqVal and type(aqVal.Value) == "string" then aqStr = aqVal.Value end
@@ -24146,6 +24232,7 @@ end)()
 			autoHuber = storyState.autoHuber,
 			autoCombat = storyState.autoCombat,
 			autoHeavy = storyState.autoHeavy,
+			doTrackedSideQuest = storyState.doTrackedSideQuest,
 		}
 	end
 	appMod.applyStorylineConfig = function(cfg)
@@ -24166,6 +24253,10 @@ end)()
 			storyState.autoHeavy = (cfg.autoHeavy == true)
 			if storyUi.autoHeavy then storyUi.autoHeavy.setState(storyState.autoHeavy, true) end
 		end
+		if cfg.doTrackedSideQuest ~= nil then
+			storyState.doTrackedSideQuest = (cfg.doTrackedSideQuest == true)
+			if storyUi.doTrackedSideQuest then storyUi.doTrackedSideQuest.setState(storyState.doTrackedSideQuest, true) end
+		end
 	end
 
 	appMod.registerFarmHandler("Storyline", {
@@ -24173,7 +24264,8 @@ end)()
 		isEnabled = function() return storyState.running == true end,
 		hasWork = function()
 			if not storyState.running then return false end
-			return not getStoryProgressSnapshot().allDone
+			local snap = getStoryProgressSnapshot()
+			return (not snap.allDone) or (snap.currentId ~= nil)
 		end,
 		onYield = function()
 			appMod.combat.releaseLock(storyState)
@@ -24369,6 +24461,7 @@ end)()
 		storyUi.autoHuber = addStoryToggle("Auto Huber Ride", storyState.autoHuber, function(v) storyState.autoHuber = v end)
 		storyUi.autoCombat = addStoryToggle("Auto Story Combat", storyState.autoCombat, function(v) storyState.autoCombat = v end)
 		storyUi.autoHeavy = addStoryToggle("Auto Heavy Swing", storyState.autoHeavy, function(v) storyState.autoHeavy = v end)
+		storyUi.doTrackedSideQuest = addStoryToggle("Prioritize Tracked Side Quest", storyState.doTrackedSideQuest, function(v) storyState.doTrackedSideQuest = v end)
 
 		local listHdr = Instance.new("TextLabel")
 		listHdr.Text = "Part 9 Storyline Checklist (One-Time)"
