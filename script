@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v148 + SBR v56)
+-- Stand Out • Merged Universal Script (Main Game v150 + SBR v56)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -7520,7 +7520,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v148"
+_G.StandOut_Version = "v150"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -20145,7 +20145,24 @@ end)()
 		return bestItem, bestPp, bestPos
 	end
 
-	local function pickActiveEventTarget(def)
+	local function isSnowstormActive()
+		return (workspace:GetAttribute("Blizzard") == true) or (workspace:GetAttribute("Snow") == true)
+	end
+
+	local function hasSnowstormEvilSnowman(def)
+		if not appMod.combat or not def or type(def.getContainer) ~= "function" then return false end
+		local container = def.getContainer()
+		if not container then return false end
+		for _, ch in ipairs(container:GetChildren()) do
+			if def.match(ch) and (ch:GetAttribute("QuestKillTag") or "") == "" then
+				local tHrp, tHum = appMod.combat.isModelAlive(ch)
+				if tHrp and tHum then return true end
+			end
+		end
+		return false
+	end
+
+	local function pickActiveEventTarget(def, preferSnowstormOnly)
 		if not appMod.combat or not def or type(def.getContainer) ~= "function" or type(def.match) ~= "function" then
 			return nil
 		end
@@ -20161,16 +20178,19 @@ end)()
 
 		for _, ch in ipairs(container:GetChildren()) do
 			if def.match(ch) then
-				local tHrp, tHum = appMod.combat.isModelAlive(ch)
-				if tHrp and tHum then
-					local prio = (ch:GetAttribute("PassedOut") == true) and 0 or 1
-					local dist = myPos and (tHrp.Position - myPos).Magnitude or 0
-					if prio > bestPriority or (prio == bestPriority and dist < bestDist) then
-						bestPriority = prio
-						bestDist = dist
-						bestModel = ch
-						bestHrp = tHrp
-						bestHum = tHum
+				local qtag = ch:GetAttribute("QuestKillTag") or ""
+				if not preferSnowstormOnly or qtag == "" then
+					local tHrp, tHum = appMod.combat.isModelAlive(ch)
+					if tHrp and tHum then
+						local prio = (ch:GetAttribute("PassedOut") == true) and 0 or 1
+						local dist = myPos and (tHrp.Position - myPos).Magnitude or 0
+						if prio > bestPriority or (prio == bestPriority and dist < bestDist) then
+							bestPriority = prio
+							bestDist = dist
+							bestModel = ch
+							bestHrp = tHrp
+							bestHum = tHum
+						end
 					end
 				end
 			end
@@ -20251,13 +20271,6 @@ end)()
 	local function pickNextEnabledEventWork(myPos)
 		for _, id in ipairs(EVENT_FARM_PRIORITY) do
 			if eventsState.enabledIds[id] then
-				-- Evil Snowmen is strictly lowest priority AND only runs if the quest is active (not on cooldown)
-				if id == "evil_snowmen" then
-					local qActive = hasSnowballQuestActive()
-					if not qActive and os.clock() < (eventsState.snowQuestCooldownUntil or 0) then
-						continue
-					end
-				end
 				local def = getEventDefById(id)
 				if def and def.supportsFarm then
 					if def.isPickupFarm then
@@ -20265,8 +20278,25 @@ end)()
 						if item and pp and pos then
 							return def, "pickup", item, pp, pos
 						end
+					elseif id == "evil_snowmen" then
+						-- Evil Snowmen is strictly lowest priority: only runs when no boss/presents/piles exist
+						local qActive = hasSnowballQuestActive()
+						local onQuestCd = (not qActive) and (os.clock() < (eventsState.snowQuestCooldownUntil or 0))
+						local stormActive = isSnowstormActive() or hasSnowstormEvilSnowman(def)
+						if qActive or stormActive then
+							local model, tHrp, tHum = pickActiveEventTarget(def, onQuestCd and stormActive)
+							if model and tHrp and tHum then
+								return def, "combat", model, tHrp, tHum
+							end
+						elseif not onQuestCd then
+							-- Quest not on CD and not active yet: let tryGrabSnowballQuestIfNeeded grab it
+							local model, tHrp, tHum = pickActiveEventTarget(def, false)
+							if model and tHrp and tHum then
+								return def, "combat", model, tHrp, tHum
+							end
+						end
 					else
-						local model, tHrp, tHum = pickActiveEventTarget(def)
+						local model, tHrp, tHum = pickActiveEventTarget(def, false)
 						if model and tHrp and tHum then
 							return def, "combat", model, tHrp, tHum
 						end
@@ -20297,7 +20327,7 @@ end)()
 		if not activeDef or activeDef.isPickupFarm then return end
 		if appMod.combat.isStandSummoned and not appMod.combat.isStandSummoned(char) then return end
 
-		local targetModel, tHrp, tHum = pickActiveEventTarget(activeDef)
+		local targetModel, tHrp, tHum = pickActiveEventTarget(activeDef, false)
 		if not targetModel or not tHrp or not tHum then return end
 
 		eventsState.latchMode = activeDef.latchMode or "Below (Face Up)"
@@ -20378,8 +20408,10 @@ end)()
 			-- Preempt Evil Snowmen immediately whenever a higher-priority event appears
 			if eventsState.activeDefId == "evil_snowmen" and def.id ~= "evil_snowmen" then
 				eventsState.activeTarget = nil
+				prevModel = nil
 				eventsState.m1ComboCount = 0
 				eventsState.attackBusyUntil = 0
+				appMod.combat.releaseLock(eventsState)
 			end
 
 			eventsState.activeDefId = def.id
@@ -20387,6 +20419,12 @@ end)()
 			if kind == "pickup" then
 				local bestItem, bestPp, bestPos = a, b, c
 				eventsState.activeTarget = nil
+				eventsState.activePickupPos = nil
+				if hrp and hrp.Parent and not autoCollectState.busyBarge then
+					hrp.Anchored = false
+				end
+				appMod.combat.releaseLock(eventsState)
+
 				local remCount = 0
 				local pCont = def.getContainer and def.getContainer()
 				if pCont then
@@ -20396,91 +20434,35 @@ end)()
 					end
 				end
 
-				-- Santa Presents: use proven upright teleport + real InputHoldBegin/End (server rejects underground/fireproximityprompt)
-				if def.id == "santa_presents" then
-					eventsState.activePickupPos = nil
-					appMod.combat.releaseLock(eventsState)
-					setEventStatus(string.format("Status: Opening %s Present (%d left)... | Clears: %d",
-						tostring(bestItem.Name), remCount, eventsState.completedCount), C_OK)
-					if (hrp.Position - bestPos).Magnitude > 7 then
-						teleportToPosition(bestPos + Vector3.new(0, 2.5, 0))
-						task.wait(0.25)
-					end
-					if bestItem.Parent and bestPp.Parent and bestPp.Enabled and eventsState.running then
-						local hold = tonumber(bestPp.HoldDuration) or 1.0
-						pcall(function() bestPp:InputHoldBegin() end)
-						local tEnd = os.clock() + hold + 0.35
-						while os.clock() < tEnd and eventsState.running and bestItem.Parent and bestPp.Parent and bestPp.Enabled do
-							task.wait(0.05)
-						end
-						pcall(function() bestPp:InputHoldEnd() end)
-						task.wait(0.15)
-						if not bestItem.Parent or not bestPp.Parent or not bestPp.Enabled then
-							eventsState.completedCount += 1
-							if eventsState.failedPickupUntil then
-								eventsState.failedPickupUntil[bestItem] = nil
-							end
-						elseif eventsState.failedPickupUntil then
-							eventsState.failedPickupUntil[bestItem] = os.clock() + 10.0
-						end
-					end
-					waitDur = 0.12
-					continue
-				end
-
-				eventsState.activePickupPos = bestPos
-				eventsState.activePickupMaxDist = tonumber(bestPp.MaxActivationDistance) or 7
-				local label = string.format("Digging Snow Pile (%d left, stealth)", remCount)
+				local label = (def.id == "snow_piles")
+					and string.format("Digging Snow Pile (%d left)", remCount)
+					or string.format("Opening %s Present (%d left)", tostring(bestItem.Name), remCount)
 				setEventStatus(string.format("Status: %s... | Clears: %d", label, eventsState.completedCount), C_OK)
 
-				local arriveDist = (hrp.Position - bestPos).Magnitude
-				applyUndergroundPickupStealth(char, hrp, bestPos, eventsState.activePickupMaxDist)
-				-- Longer settle after cross-map warp so server registers position before prompt fires
-				local settleEnd = os.clock() + ((arriveDist > 12) and 0.45 or 0.08)
-				while os.clock() < settleEnd and eventsState.running and bestItem.Parent and bestPp.Parent and bestPp.Enabled do
-					local curPos = getPickupPromptPos(bestItem, bestPp) or bestPos
-					eventsState.activePickupPos = curPos
-					applyUndergroundPickupStealth(char, hrp, curPos, eventsState.activePickupMaxDist)
-					task.wait(0.03)
+				if (hrp.Position - bestPos).Magnitude > 6.5 or hrp.CFrame.UpVector.Y < 0.8 then
+					teleportToPosition(bestPos + Vector3.new(0, 2.2, 0))
+					task.wait(0.28)
 				end
 
 				if bestItem.Parent and bestPp.Parent and bestPp.Enabled and eventsState.running then
-					local hold = tonumber(bestPp.HoldDuration) or 0.35
-					if type(fireproximityprompt) == "function" then
-						for _ = 1, 3 do
-							if not (bestItem.Parent and bestPp.Parent and bestPp.Enabled and eventsState.running) then break end
-							pcall(fireproximityprompt, bestPp)
-							local tEnd = os.clock() + math.max(0.50, hold + 0.20)
-							while os.clock() < tEnd and eventsState.running and bestItem.Parent and bestPp.Parent and bestPp.Enabled do
-								local curPos = getPickupPromptPos(bestItem, bestPp) or bestPos
-								eventsState.activePickupPos = curPos
-								applyUndergroundPickupStealth(char, hrp, curPos, eventsState.activePickupMaxDist)
-								task.wait(0.03)
-							end
-						end
-					else
-						pcall(function() bestPp:InputHoldBegin() end)
-						local tEnd = os.clock() + hold + 0.50
-						while os.clock() < tEnd and eventsState.running and bestItem.Parent and bestPp.Parent and bestPp.Enabled do
-							local curPos = getPickupPromptPos(bestItem, bestPp) or bestPos
-							eventsState.activePickupPos = curPos
-							applyUndergroundPickupStealth(char, hrp, curPos, eventsState.activePickupMaxDist)
-							task.wait(0.03)
-						end
-						pcall(function() bestPp:InputHoldEnd() end)
+					local hold = tonumber(bestPp.HoldDuration) or ((def.id == "snow_piles") and 0.35 or 1.0)
+					pcall(function() bestPp:InputHoldBegin() end)
+					local tEnd = os.clock() + hold + 0.35
+					while os.clock() < tEnd and eventsState.running and bestItem.Parent and bestPp.Parent and bestPp.Enabled do
+						task.wait(0.04)
 					end
+					pcall(function() bestPp:InputHoldEnd() end)
+					task.wait(0.15)
 					if not bestItem.Parent or not bestPp.Parent or not bestPp.Enabled then
 						eventsState.completedCount += 1
 						if eventsState.failedPickupUntil then
 							eventsState.failedPickupUntil[bestItem] = nil
 						end
 					elseif eventsState.failedPickupUntil then
-						-- Longer backoff on genuinely stuck/stale prompts so we don't pinball across the map
-						eventsState.failedPickupUntil[bestItem] = os.clock() + 15.0
+						eventsState.failedPickupUntil[bestItem] = os.clock() + 12.0
 					end
 				end
-				eventsState.activePickupPos = nil
-				waitDur = 0.05
+				waitDur = 0.08
 				continue
 			end
 
