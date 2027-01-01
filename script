@@ -19431,8 +19431,11 @@ appMod.combat = {
 		if not char or not hrp then return false end
 		local ctrl, u69 = getPlayerController()
 		if isEvasive then
-			if u69 and type(u69.useEvasive) == "function" then
-				pcall(function() u69:useEvasive() end)
+			if u69 and type(rawget(u69, "sendCombat")) == "function" then
+				pcall(function() rawget(u69, "sendCombat")("StandBurst", char) end)
+				return true
+			elseif ctrl and type(ctrl.useEvasive) == "function" then
+				pcall(function() ctrl:useEvasive() end)
 				return true
 			end
 			return false
