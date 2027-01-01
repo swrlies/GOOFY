@@ -1,6 +1,6 @@
 --!nocheck
 --=====================================================================
--- Stand Out • Merged Universal Script (Main Game v162 + SBR v57)
+-- Stand Out • Merged Universal Script (Main Game v163 + SBR v57)
 -- Universe ID: 8172250815 (Main PlaceId: 128828638194450 | SBR PlaceId: 120918943126376)
 --=====================================================================
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -7561,7 +7561,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 --=====================================================================
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v162"
+_G.StandOut_Version = "v163"
 if type(_G.StandOut_RestoreEco) == "function" then
 	pcall(_G.StandOut_RestoreEco)
 end
@@ -19425,6 +19425,39 @@ appMod.combat = {
 	isStandSummoned   = isStandProperlySummoned,
 	ensureStandSummon = ensureStandReadyForBarge,
 	fireHeavy         = fireHeavySwing,
+	fireTutorialEX    = function(exName, isEvasive)
+		local char = LocalPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not char or not hrp then return false end
+		local ctrl, u69 = getPlayerController()
+		if isEvasive then
+			if u69 and type(u69.useEvasive) == "function" then
+				pcall(function() u69:useEvasive() end)
+				return true
+			end
+			return false
+		end
+		if type(exName) ~= "string" or exName == "" or exName == "any EX move" then
+			local cat = resolveElimSkillCatalog()
+			exName = (cat and cat.exModeSlots and cat.exModeSlots.Skill1) or (cat and cat.exOnlyList and cat.exOnlyList[1]) or exName
+		end
+		if type(exName) ~= "string" or exName == "" then return false end
+		if ctrl and u69 and type(rawget(u69, "sendCombat")) == "function" then
+			local states = (type(ctrl.getStates) == "function") and ctrl:getStates() or {}
+			local statesCopy = (type(states) == "table") and table.clone(states) or {}
+			statesCopy.EXToggle = true
+			local aimPos = hrp.Position + hrp.CFrame.LookVector * 10
+			local aimCF = CFrame.lookAt(hrp.Position, aimPos)
+			local mouseInfo = { 0, nil, 10, hrp.CFrame.LookVector, aimPos }
+			local sendFn = rawget(u69, "sendCombat")
+			pcall(function() sendFn("Skill", exName, aimCF, false, mouseInfo, statesCopy) end)
+			task.delay(0.1, function()
+				pcall(function() sendFn("ReleasedSkill", exName, aimCF, false, mouseInfo, statesCopy) end)
+			end)
+			return true
+		end
+		return false
+	end,
 }
 
 local function setElimCharacterNoclip(char, enabled)
@@ -20658,28 +20691,60 @@ end)()
 					or string.format("Opening %s Present (%d left)", tostring(bestItem.Name), remCount)
 				setEventStatus(string.format("Status: %s... | Clears: %d", label, eventsState.completedCount), C_OK)
 
-				if (hrp.Position - bestPos).Magnitude > 6.5 or hrp.CFrame.UpVector.Y < 0.8 then
-					teleportToPosition(bestPos + Vector3.new(0, 2.2, 0))
+				-- Land close to prompt center (2.2 studs above, without teleportToPosition's extra +3.0) and hold still until server confirms pickup
+				if (hrp.Position - bestPos).Magnitude > 4.5 or hrp.CFrame.UpVector.Y < 0.8 then
+					teleportToCFrame(CFrame.new(bestPos + Vector3.new(0, 2.2, 0)), true)
+					pcall(function() LocalPlayer:RequestStreamAroundAsync(bestPos) end)
 					task.wait(0.28)
+				else
+					hrp.Anchored = true
+					hrp.AssemblyLinearVelocity = Vector3.zero
+					hrp.AssemblyAngularVelocity = Vector3.zero
 				end
 
 				if bestItem.Parent and bestPp.Parent and bestPp.Enabled and eventsState.running then
 					local hold = tonumber(bestPp.HoldDuration) or ((def.id == "snow_piles") and 0.35 or 1.0)
-					pcall(function() bestPp:InputHoldBegin() end)
-					local tEnd = os.clock() + hold + 0.35
-					while os.clock() < tEnd and eventsState.running and bestItem.Parent and bestPp.Parent and bestPp.Enabled do
-						task.wait(0.04)
+					local picked = false
+					if type(fireproximityprompt) == "function" then
+						pcall(fireproximityprompt, bestPp)
+						local fEnd = os.clock() + math.max(0.75, hold + 0.65)
+						while os.clock() < fEnd and eventsState.running do
+							if not bestItem.Parent or not bestPp.Parent or not bestPp.Enabled then
+								picked = true
+								break
+							end
+							task.wait(0.04)
+						end
 					end
-					pcall(function() bestPp:InputHoldEnd() end)
-					task.wait(0.15)
-					if not bestItem.Parent or not bestPp.Parent or not bestPp.Enabled then
+
+					if not picked and bestItem.Parent and bestPp.Parent and bestPp.Enabled and eventsState.running then
+						pcall(function() bestPp:InputHoldBegin() end)
+						local tEnd = os.clock() + hold + 1.25
+						while os.clock() < tEnd and eventsState.running and bestItem.Parent and bestPp.Parent and bestPp.Enabled do
+							task.wait(0.04)
+						end
+						pcall(function() bestPp:InputHoldEnd() end)
+						local gEnd = os.clock() + 0.65
+						while os.clock() < gEnd and eventsState.running do
+							if not bestItem.Parent or not bestPp.Parent or not bestPp.Enabled then
+								picked = true
+								break
+							end
+							task.wait(0.04)
+						end
+					end
+
+					if picked or not bestItem.Parent or not bestPp.Parent or not bestPp.Enabled then
 						eventsState.completedCount += 1
 						if eventsState.failedPickupUntil then
 							eventsState.failedPickupUntil[bestItem] = nil
 						end
 					elseif eventsState.failedPickupUntil then
-						eventsState.failedPickupUntil[bestItem] = os.clock() + 12.0
+						eventsState.failedPickupUntil[bestItem] = os.clock() + 2.0
 					end
+				end
+				if hrp and hrp.Parent and not autoCollectState.busyBarge then
+					hrp.Anchored = false
 				end
 				waitDur = 0.08
 				continue
@@ -23601,10 +23666,52 @@ end)()
 			task.wait(0.25)
 		end
 
+		local function ensureJodioExpectedSeedSelected(potObj)
+			local dataF = LocalPlayer:FindFirstChild("Data")
+			local statsF = dataF and dataF:FindFirstChild("Stats")
+			local qMod = getQuestsModule()
+			local order = (qMod and type(qMod.JodioGardenOrder) == "function" and statsF) and qMod.JodioGardenOrder(statsF) or nil
+			local expectedSeed = (type(order) == "table" and type(order.Seed) == "string" and order.Seed ~= "") and order.Seed or nil
+			if not expectedSeed then return true end
+
+			local seedItem = findInvItem(expectedSeed)
+			if not seedItem then
+				setStoryStatus("Status: Missing Jodio's expected seed (" .. expectedSeed .. ")!", C_WARN)
+				return false
+			end
+
+			local psCore = LocalPlayer:FindFirstChild("PlayerScripts") and LocalPlayer.PlayerScripts:FindFirstChild("Core")
+			local siMod = nil
+			if psCore and psCore:FindFirstChild("StoryInteractions") then
+				local okSi, m = pcall(require, psCore.StoryInteractions)
+				if okSi and type(m) == "table" then siMod = m end
+			end
+			local curName, curId = nil, nil
+			if siMod and type(siMod.SeedSelection) == "function" then
+				local okS, n, id = pcall(siMod.SeedSelection)
+				if okS then curName, curId = n, id end
+			end
+			if curName ~= seedItem.Name or curId ~= seedItem.ID then
+				if siMod then
+					siMod.PendingSeed = { Name = seedItem.Name, ID = seedItem.ID, At = os.clock() }
+				end
+				setStoryStatus("Status: Selecting Jodio's seed (" .. tostring(seedItem.Name) .. ")...", C_OK)
+				pcall(function()
+					gardenRem:FireServer("SelectSeed", { Name = seedItem.Name, ID = seedItem.ID })
+				end)
+				task.wait(0.3)
+			end
+			return true
+		end
+
 		if stage == "Empty" and not hasDirt and not findInvItem("Dirt Bag") then
 			storyState.gardenSession = nil
 			buyGardenSupplies(gardenRem, false, true)
 			return true
+		end
+
+		if stage ~= "Ready" and stage ~= "Growing" then
+			ensureJodioExpectedSeedSelected(myPot)
 		end
 
 		local potInUse = (myPot:GetAttribute("InUse") == true)
@@ -23660,6 +23767,7 @@ end)()
 			storyState.autoGardenPouring = false
 			return true
 		else
+			ensureJodioExpectedSeedSelected(myPot)
 			setStoryStatus("Status: Planting & covering seed...", C_OK)
 			if (sess.Phase or "Pour") == "Pour" then
 				pcall(function()
@@ -24050,6 +24158,256 @@ end)()
 		return false
 	end
 
+	local function handlePreludeStep()
+		local dataF = LocalPlayer:FindFirstChild("Data")
+		local statsF = dataF and dataF:FindFirstChild("Stats")
+		if not dataF or not statsF then return false end
+
+		local tutFinVal = statsF:FindFirstChild("TutorialFinished")
+		local tutProgVal = statsF:FindFirstChild("TutorialProgress")
+		local aqVal = statsF:FindFirstChild("ActiveQuest")
+		local aqStr = (aqVal and type(aqVal.Value) == "string") and aqVal.Value or ""
+		local isTutorialQuest = (aqStr:find("DEFEAT AGENT", 1, true) ~= nil) or (aqStr:find("TUTORIAL_", 1, true) ~= nil)
+		if (not tutFinVal or tutFinVal.Value == true) and not isTutorialQuest then
+			return false
+		end
+
+		local pg = LocalPlayer:FindFirstChild("PlayerGui")
+		local heyYaUI = pg and pg:FindFirstChild("HeyYaUI")
+		local tutHandler = heyYaUI and heyYaUI:FindFirstChild("TutorialHandler")
+		local tutSig = tutHandler and tutHandler:FindFirstChild("TutorialSignal")
+		local headLbl = heyYaUI and heyYaUI:FindFirstChild("TutorialHead", true)
+		local headTxt = headLbl and tostring(headLbl.Text or "") or ""
+		local progVal = (tutProgVal and tonumber(tutProgVal.Value)) or 1
+		local beachStep = tostring(dataF:GetAttribute("TutorialBeachStep") or "")
+		local resetVer = dataF:GetAttribute("TutorialResetVersion") or 0
+		local standVal = tostring((dataF:FindFirstChild("Stand") and dataF.Stand.Value) or "")
+		local menuTarget = tostring(dataF:GetAttribute("TutorialMenuTarget") or "")
+		local awaitingEvasive = (tutProgVal and tutProgVal:GetAttribute("AwaitingEvasive") == true)
+		local ptsVal = statsF:FindFirstChild("Points")
+		local pts = (ptsVal and tonumber(ptsVal.Value)) or 0
+
+		local ch = LocalPlayer.Character
+		local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+		local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+		local rems = ReplicatedStorage:FindFirstChild("Remotes")
+		local qRem = rems and rems:FindFirstChild("Quest")
+		local itemRem = rems and rems:FindFirstChild("Item")
+		local wsG = workspace:FindFirstChild("Game")
+
+		local function findTutorialCop()
+			if not wsG then return nil end
+			for _, fName in ipairs({ "Players", "NPCs", "StoryActors" }) do
+				local f = wsG:FindFirstChild(fName)
+				if f then
+					for _, m in ipairs(f:GetChildren()) do
+						if m:IsA("Model") and m ~= ch and not Players:GetPlayerFromCharacter(m) then
+							local ownerId = m:GetAttribute("TutorialCopOwner")
+							local ln = string.lower(m.Name)
+							if ownerId == LocalPlayer.UserId or ln:find("agent", 1, true) or (ln:find("cop", 1, true) and not ln:find("park", 1, true)) then
+								local tHrp, tHum = appMod.combat.isModelAlive(m)
+								if tHrp and tHum then return m, tHrp, tHum end
+							end
+						end
+					end
+				end
+			end
+			return nil
+		end
+
+		if progVal <= 2 or headTxt == "WELCOME" or headTxt == "MOVEMENT" then
+			setStoryStatus("Status: Prelude -> Movement / Welcome...", C_OK)
+			if tutSig then
+				pcall(function() tutSig:Fire("STEP_1") end)
+				task.wait(0.08)
+				pcall(function() tutSig:Fire("STEP_2") end)
+			end
+			task.wait(0.35)
+			return true
+		end
+
+		local copModel, copHrp = findTutorialCop()
+		if copModel and copHrp and ch and hrp and storyState.autoCombat then
+			setStoryStatus("Status: Prelude -> Defeating Tutorial Cop...", C_OK)
+			if appMod.copyElimCombatConfigTo then appMod.copyElimCombatConfigTo(storyState) end
+			storyState.inCombat = true
+			storyState.combatTarget = copModel
+			appMod.combat.setNoclip(storyState, ch, true)
+			appMod.combat.applyLatch(storyState, ch, hrp, copHrp.CFrame)
+			if standVal ~= "" then
+				appMod.combat.ensureStandSummon(ch, hrp)
+			end
+			appMod.combat.runComboStep(storyState, ch, hrp, copModel, copHrp)
+			return true
+		end
+
+		storyState.inCombat = false
+		storyState.combatTarget = nil
+		appMod.combat.releaseLock(storyState)
+
+		local qi = wsG and wsG:FindFirstChild("QuestInteractables")
+		local arrowSand = qi and qi:FindFirstChild("TutorialArrowSand")
+		local sandPp = arrowSand and arrowSand:FindFirstChildWhichIsA("ProximityPrompt", true)
+		if beachStep == "Sand" or aqStr:find("TUTORIAL_FIND_ARROW", 1, true) or (sandPp and sandPp.Enabled) then
+			local sPos = (arrowSand and getModelPos(arrowSand)) or Vector3.new(-319.88, 20.11, 2273.86)
+			if hrp and (hrp.Position - sPos).Magnitude > 10 then
+				setStoryStatus("Status: Prelude -> Going to Mysterious Arrow in sand...", C_OK)
+				teleportToPosition(sPos + Vector3.new(0, 2.5, 0))
+				pcall(function() LocalPlayer:RequestStreamAroundAsync(sPos) end)
+				task.wait(0.35)
+			end
+			if sandPp and sandPp.Enabled then
+				setStoryStatus("Status: Prelude -> Digging up Mysterious Arrow...", C_OK)
+				firePromptObj(sandPp)
+				task.wait(0.6)
+			end
+			return true
+		end
+
+		if beachStep == "Jodio" or aqStr:find("TUTORIAL_MEET_JODIO", 1, true) then
+			local jodioNpc = wsG and wsG:FindFirstChild("NPCs") and wsG.NPCs:FindFirstChild("TutorialJodio")
+			local jPos = (jodioNpc and getModelPos(jodioNpc)) or Vector3.new(-377.66, 19.58, 2227.25)
+			if hrp and (hrp.Position - jPos).Magnitude > 10 then
+				setStoryStatus("Status: Prelude -> Meeting Jodio on the beach...", C_OK)
+				teleportToPosition(jPos + Vector3.new(0, 2.2, 3))
+				pcall(function() LocalPlayer:RequestStreamAroundAsync(jPos) end)
+				task.wait(0.35)
+				jodioNpc = wsG and wsG:FindFirstChild("NPCs") and wsG.NPCs:FindFirstChild("TutorialJodio")
+			end
+			local jPp = jodioNpc and jodioNpc:FindFirstChildWhichIsA("ProximityPrompt", true)
+			if jPp and jPp.Enabled and (os.clock() - (storyState.lastJodioTalkAt or 0)) < 2.5 then
+				storyState.lastJodioTalkAt = os.clock()
+				firePromptObj(jPp)
+				task.wait(0.45)
+			elseif qRem and (os.clock() - (storyState.lastJodioRemoteAt or 0)) >= 1.5 then
+				storyState.lastJodioRemoteAt = os.clock()
+				setStoryStatus("Status: Prelude -> Talking to Jodio...", C_OK)
+				if jPp and jPp.Enabled then firePromptObj(jPp) end
+				pcall(function() qRem:FireServer("Talked", "TutorialJodio") end)
+				task.wait(0.45)
+			end
+			return true
+		end
+
+		if progVal == 3 or (beachStep == "Cop" and standVal == "") or aqStr:find("DEFEAT AGENT", 1, true) then
+			if progVal == 3 and tutSig then
+				pcall(function() tutSig:Fire("STEP_3") end)
+			end
+			local copZone = wsG and wsG:FindFirstChild("QuestZones") and wsG.QuestZones:FindFirstChild("TutorialCop")
+			local zPos = (copZone and getModelPos(copZone)) or Vector3.new(-332.76, 22.99, 2242.04)
+			if hrp and (hrp.Position - zPos).Magnitude > 16 then
+				setStoryStatus("Status: Prelude -> Moving up the road for Tutorial Cop...", C_OK)
+				teleportToPosition(zPos + Vector3.new(0, 1.5, 0))
+				pcall(function() LocalPlayer:RequestStreamAroundAsync(zPos) end)
+				task.wait(0.35)
+			elseif hm then
+				hm:MoveTo(zPos + Vector3.new(math.random(-4, 4), 0, math.random(-4, 4)))
+				setStoryStatus("Status: Prelude -> Waiting for Tutorial Cop...", C_OK)
+				task.wait(0.35)
+			end
+			return true
+		end
+
+		local arrowItem = findInvItem("Mysterious Arrow")
+		if standVal == "" and (progVal == 5 or headTxt == "YOUR FIRST STAND" or arrowItem ~= nil) then
+			if ch and ch:GetAttribute("ArrowUseToken") then
+				setStoryStatus("Status: Prelude -> Awakening Stand...", C_OK)
+				task.wait(0.4)
+				return true
+			end
+			if arrowItem and itemRem and (os.clock() - (storyState.lastTutArrowAt or 0)) >= 2.0 then
+				storyState.lastTutArrowAt = os.clock()
+				setStoryStatus("Status: Prelude -> Using Mysterious Arrow...", C_OK)
+				pcall(function() itemRem:FireServer("Use", "Mysterious Arrow", arrowItem.ID) end)
+				task.wait(1.2)
+				return true
+			end
+			setStoryStatus("Status: Prelude -> Waiting for Mysterious Arrow...", C_WARN)
+			task.wait(0.4)
+			return true
+		end
+
+		if standVal ~= "" and (progVal == 6 or headTxt == "STAND BASICS") then
+			setStoryStatus("Status: Prelude -> Summoning Stand...", C_OK)
+			if ch and hrp then
+				appMod.combat.ensureStandSummon(ch, hrp)
+			end
+			if tutSig and ch and ch:GetAttribute("Summoned") == true then
+				pcall(function() tutSig:Fire("STEP_6") end)
+			end
+			task.wait(0.45)
+			return true
+		end
+
+		if standVal ~= "" and (progVal == 7 or headTxt == "EX SKILLS" or headTxt == "UNIVERSAL EVASIVE" or awaitingEvasive) then
+			local exMoveName = tostring(dataF:GetAttribute("TutorialEXMove") or "")
+			setStoryStatus("Status: Prelude -> Using " .. (awaitingEvasive and "Evasive" or (exMoveName ~= "" and exMoveName or "EX Skill")) .. "...", C_OK)
+			if ch and hrp then
+				appMod.combat.ensureStandSummon(ch, hrp)
+			end
+			if appMod.combat.fireTutorialEX then
+				appMod.combat.fireTutorialEX(exMoveName, awaitingEvasive)
+			end
+			if tutSig then
+				pcall(function() tutSig:Fire("STEP_EX") end)
+				task.wait(0.08)
+				pcall(function() tutSig:Fire("STEP_EVASIVE") end)
+			end
+			task.wait(0.75)
+			return true
+		end
+
+		if standVal ~= "" and (menuTarget == "Archive" or headTxt == "YOUR STAND'S ARCHIVE") then
+			local menus = pg and pg:FindFirstChild("Menus")
+			local mc = menus and menus:FindFirstChild("MainCanvas")
+			if mc then
+				setStoryStatus("Status: Prelude -> Opening Stand Archive (" .. standVal .. ")...", C_OK)
+				mc.Visible = true
+				local myStandBtn = mc:FindFirstChild("MainFrame") and mc.MainFrame:FindFirstChild("MyStand")
+				if myStandBtn and type(getconnections) == "function" then
+					for _, c in ipairs(getconnections(myStandBtn.Activated)) do task.spawn(function() pcall(function() c:Fire() end) end) end
+					for _, c in ipairs(getconnections(myStandBtn.MouseButton1Click)) do task.spawn(function() pcall(function() c:Fire() end) end) end
+				end
+				mc:SetAttribute("ArchiveStand", standVal)
+				mc:SetAttribute("ArchiveStandClicked", standVal)
+				task.wait(0.45)
+				return true
+			end
+		end
+
+		if standVal ~= "" and (progVal == 8 or headTxt == "STATS") then
+			setStoryStatus("Status: Prelude -> Allocating Stat Point...", C_OK)
+			if pts > 0 then
+				pcall(function() dataF:InvokeServer("Stats", "Damage", 1) end)
+				task.wait(0.25)
+			end
+			if tutSig then
+				pcall(function() tutSig:Fire("STEP_7") end)
+			end
+			task.wait(0.4)
+			return true
+		end
+
+		if progVal >= 9 or headTxt == "FIRST JOB" then
+			setStoryStatus("Status: Completing Prelude...", C_OK)
+			local menus = pg and pg:FindFirstChild("Menus")
+			local mc = menus and menus:FindFirstChild("MainCanvas")
+			if mc and mc.Visible then mc.Visible = false end
+			if qRem and (os.clock() - (storyState.lastTutFinishAt or 0)) >= 1.2 then
+				storyState.lastTutFinishAt = os.clock()
+				pcall(function() qRem:FireServer("Tutorial Progress", 10, resetVer) end)
+				if not storyState.tutStage9At then storyState.tutStage9At = os.clock() end
+				if (os.clock() - storyState.tutStage9At) >= 4.0 then
+					pcall(function() qRem:FireServer("Finish Tutorial", resetVer) end)
+				end
+			end
+			task.wait(0.4)
+			return true
+		end
+
+		return true
+	end
+
 	local function runStorylineStep()
 		if not storyState.running then return end
 		if appMod.isFarmOwner and not appMod.isFarmOwner("Storyline") then return end
@@ -24132,7 +24490,45 @@ end)()
 
 		local qid = snap.currentId
 		local qDef = snap.questDef
+		if handlePreludeStep() then
+			return
+		end
 		if not qid or not qDef then
+			local nextStarter = nil
+			for _, cq in ipairs(snap.chain or {}) do
+				if not snap.completedSet[cq] then
+					nextStarter = cq
+					break
+				end
+			end
+			if nextStarter then
+				local ch = LocalPlayer.Character
+				local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+				local aqp = LocalPlayer:FindFirstChild("AvailableQuestPoints")
+				local qpVal = aqp and aqp:FindFirstChild("AvailableQuest_" .. tostring(nextStarter))
+				local qEntry = snap.qMod and snap.qMod.Quests and snap.qMod.Quests[nextStarter]
+				local tPos = (qpVal and qpVal:IsA("Vector3Value") and qpVal.Value)
+					or (qEntry and type(qEntry.Trackers) == "table" and typeof(qEntry.Trackers[1]) == "Vector3" and qEntry.Trackers[1])
+					or Vector3.new(-1312.37, 20.02, 839.98)
+				if hrp and typeof(tPos) == "Vector3" and (hrp.Position - tPos).Magnitude > 14 then
+					setStoryStatus("Status: Going to starter quest (" .. tostring((qEntry and qEntry.Title) or nextStarter) .. ")...", C_OK)
+					teleportToPosition(tPos + Vector3.new(0, 2.5, 0))
+					pcall(function() LocalPlayer:RequestStreamAroundAsync(tPos) end)
+					task.wait(0.4)
+				end
+				if (os.clock() - (storyState.lastStarterQuestAt or 0)) >= 1.5 then
+					storyState.lastStarterQuestAt = os.clock()
+					local rems = ReplicatedStorage:FindFirstChild("Remotes")
+					local qRem = rems and rems:FindFirstChild("Quest")
+					if qRem then
+						pcall(function() qRem:FireServer("Start Quest", nextStarter) end)
+					end
+					local pp = findNearestPromptNear(tPos, 28, "Talked_" .. tostring(nextStarter))
+					if pp then firePromptObj(pp) end
+				end
+				setStoryStatus("Status: Starting " .. tostring((qEntry and qEntry.Title) or nextStarter) .. "...", C_OK)
+				return
+			end
 			setStoryStatus("Status: No active Part 9 storyline quest.", C_WARN)
 			return
 		end
@@ -24525,24 +24921,42 @@ end)()
 			local kwHrp = kw and kw:FindFirstChild("HumanoidRootPart")
 			if hrp and kwHrp and typeof(pool) == "Vector3" then
 				storyState.inCombat = false
-				storyState.combatTarget = nil
+				storyState.combatTarget = kw
 				storyState.knockToPool = true
-				local flat = Vector3.new(pool.X - kwHrp.Position.X, 0, pool.Z - kwHrp.Position.Z)
-				local dir = (flat.Magnitude > 0.5) and flat.Unit or Vector3.new(0, 0, 1)
-				local standPos = Vector3.new(kwHrp.Position.X - dir.X * 3.5, kwHrp.Position.Y, kwHrp.Position.Z - dir.Z * 3.5)
-				hrp.Anchored = false
-				hrp.CFrame = CFrame.lookAt(standPos, Vector3.new(pool.X, standPos.Y, pool.Z))
-				hrp.AssemblyLinearVelocity = Vector3.zero
-				appMod.combat.ensureStandSummon(ch, hrp)
-				setStoryStatus("Status: Knocking Key West into the pool...", C_OK)
-				if appMod.combat.fireHeavy then
-					appMod.combat.fireHeavy(kw, storyState)
+				local nowClk = os.clock()
+				local isStunned = (ch:GetAttribute("Stunned") == true)
+				local heavyReady = (not isStunned) and ((nowClk - (storyState.lastPoolHeavyAt or 0)) >= 2.15)
+				if heavyReady then
+					appMod.combat.setNoclip(storyState, ch, true)
+					appMod.combat.applyLatch(storyState, ch, hrp, kwHrp.CFrame)
+					appMod.combat.ensureStandSummon(ch, hrp)
+					setStoryStatus("Status: Knocking Key West into the pool...", C_OK)
+					local _, heavyDur = false, 0.80
+					if appMod.combat.fireHeavy then
+						_, heavyDur = appMod.combat.fireHeavy(kw, storyState)
+					end
+					heavyDur = tonumber(heavyDur) or 0.80
+					local lead = math.max(0.05, heavyDur - 0.36)
+					storyState.lastPoolHeavyAt = os.clock()
+					storyState.knockSwingStart = storyState.lastPoolHeavyAt + lead
+					storyState.knockSwingUntil = storyState.lastPoolHeavyAt + heavyDur + 0.18
+					local tWaitEnd = storyState.knockSwingUntil + 0.04
+					while storyState.running and os.clock() < tWaitEnd do
+						task.wait(0.05)
+					end
+					storyState.knockSwingStart = 0
+					storyState.knockSwingUntil = 0
+				else
+					setStoryStatus("Status: Evading underground before pool heavy...", C_OK)
+					appMod.combat.setNoclip(storyState, ch, true)
+					appMod.combat.applyLatch(storyState, ch, hrp, kwHrp.CFrame)
 				end
-				task.wait(0.85)
 				return
 			end
 		end
 		storyState.knockToPool = false
+		storyState.knockSwingStart = 0
+		storyState.knockSwingUntil = 0
 
 		-- Combat objective check
 		if activeObjKey and (activeObjKey:sub(1, 7) == "Defeat " or activeObjKey == "Howler_NingboDefeated" or activeObjKey == "KeyWest_Finish") then
@@ -24732,7 +25146,7 @@ end)()
 
 	RunService.Heartbeat:Connect(function()
 		if not isInstanceAlive() then return end
-		if not storyState.running or not storyState.inCombat then return end
+		if not storyState.running then return end
 		if appMod.isFarmOwner and not appMod.isFarmOwner("Storyline") then return end
 		local target = storyState.combatTarget
 		if not target then return end
@@ -24740,6 +25154,28 @@ end)()
 		local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
 		local tHrp, tHum = appMod.combat.isModelAlive(target)
 		if not ch or not hrp or not tHrp or not tHum then return end
+		if storyState.knockToPool then
+			local pool = LocalPlayer:GetAttribute("HowlerStoryTarget")
+			local nowClk = os.clock()
+			if typeof(pool) == "Vector3" and storyState.knockSwingUntil and nowClk < storyState.knockSwingUntil and (not storyState.knockSwingStart or nowClk >= storyState.knockSwingStart) then
+				local flat = Vector3.new(pool.X - tHrp.Position.X, 0, pool.Z - tHrp.Position.Z)
+				local dir = (flat.Magnitude > 0.5) and flat.Unit or Vector3.new(0, 0, 1)
+				local standPos = Vector3.new(tHrp.Position.X - dir.X * 3.2, tHrp.Position.Y, tHrp.Position.Z - dir.Z * 3.2)
+				appMod.combat.setNoclip(storyState, ch, false)
+				storyState.usedNoclipLatch = false
+				hrp.CFrame = CFrame.lookAt(standPos, Vector3.new(pool.X, standPos.Y, pool.Z))
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				if appMod.combat.alignStand then
+					appMod.combat.alignStand(ch, hrp, nil, tHrp.CFrame, 0.2, true)
+				end
+			else
+				appMod.combat.setNoclip(storyState, ch, true)
+				appMod.combat.applyLatch(storyState, ch, hrp, tHrp.CFrame)
+			end
+			return
+		end
+		if not storyState.inCombat then return end
 		appMod.combat.applyLatch(storyState, ch, hrp, tHrp.CFrame)
 		if appMod.combat.alignStand then
 			appMod.combat.alignStand(ch, hrp, nil, tHrp.CFrame, 0.35, false)
