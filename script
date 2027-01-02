@@ -37,7 +37,7 @@ _G.StandOutSBR_Cleanup = nil
 end
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v104"
+_G.StandOutSBR_Version  = "v110"
 local function isAlive()
 return _G.StandOutSBR_ActiveID == _INSTANCE_ID
 end
@@ -4856,7 +4856,7 @@ if targetPos then
 for _, child in ipairs(wsGame:GetChildren()) do
 if child.Name:sub(1, 6) == "Saints" or child.Name == "DroppedBag" or child.Name == "RelicBag" or child.Name == "Bag" then
 local cp = getTargetPos(child)
-if cp and (cp - targetPos).Magnitude <= 32 then
+if cp and (cp - targetPos).Magnitude <= 42 then
 local pp = child:FindFirstChild("Take", true) or child:FindFirstChildWhichIsA("ProximityPrompt", true)
 if pp and pp.Enabled then return child, pp end
 end
@@ -4866,7 +4866,7 @@ for _, child in ipairs(wsGame:GetChildren()) do
 local pp = child:FindFirstChild("Take", true) or child:FindFirstChildWhichIsA("ProximityPrompt", true)
 if pp and pp.Enabled then
 local ppPos = getTargetPos(pp) or getTargetPos(child)
-if ppPos and (ppPos - targetPos).Magnitude <= 22 then
+if ppPos and (ppPos - targetPos).Magnitude <= 30 then
 return child, pp
 end
 end
@@ -5067,6 +5067,24 @@ end
 end
 return best
 end
+local function isOverTundraIceWater(p3)
+if not p3 or raceFolder:GetAttribute("Stage") ~= 5 then return false end
+local rpW = RaycastParams.new()
+rpW.FilterType = Enum.RaycastFilterType.Exclude
+rpW.RespectCanCollide = false
+rpW.IgnoreWater = false
+local exclW = {}
+if LocalPlayer.Character then table.insert(exclW, LocalPlayer.Character) end
+if stealthNav.mountModel then table.insert(exclW, stealthNav.mountModel) end
+rpW.FilterDescendantsInstances = exclW
+local hitW = workspace:Raycast(Vector3.new(p3.X, math.max(p3.Y + 25, 18), p3.Z), Vector3.new(0, -90, 0), rpW)
+if hitW and hitW.Instance then
+if hitW.Material == Enum.Material.Water or hitW.Instance.Name:lower():find("water") then
+return true
+end
+end
+return false
+end
 local function findNearbyFoodWaterSource(myPos, wantThirst, wantHunger, maxSearchDist, chestOnly, minX, maxX)
 local wsGame = workspace:FindFirstChild("Game")
 if not wsGame or not myPos then return nil end
@@ -5096,7 +5114,7 @@ for _, item in ipairs(supF:GetChildren()) do
 local pp = item:FindFirstChild("Take", true) or item:FindFirstChildWhichIsA("ProximityPrompt", true)
 if isItemReady(item, pp) then
 local p = getTargetPos(pp) or getTargetPos(item)
-if p and (not minX or p.X >= minX) and (not maxX or p.X <= maxX) then
+if p and (not minX or p.X >= minX) and (not maxX or p.X <= maxX) and not isOverTundraIceWater(p) then
 local d = (p - myPos).Magnitude
 if d < bestDist then
 bestDist = d
@@ -5114,7 +5132,7 @@ if item.Name == "SpawnedChest" or item.Name == "WesternChest" then
 local pp = item:FindFirstChild("Take", true) or item:FindFirstChildWhichIsA("ProximityPrompt", true)
 if isItemReady(item, pp) then
 local p = getTargetPos(pp) or getTargetPos(item)
-if p and (not minX or p.X >= minX) and (not maxX or p.X <= maxX) then
+if p and (not minX or p.X >= minX) and (not maxX or p.X <= maxX) and not isOverTundraIceWater(p) then
 local d = (p - myPos).Magnitude
 if d < chestCap then
 bestDist = d
@@ -5131,7 +5149,7 @@ if child.Name == "DroppedBag" or child.Name == "RelicBag" or child.Name == "Bag"
 local pp = child:FindFirstChild("Take", true) or child:FindFirstChildWhichIsA("ProximityPrompt", true)
 if isItemReady(child, pp) then
 local p = getTargetPos(pp) or getTargetPos(child)
-if p and (not minX or p.X >= minX) and (not maxX or p.X <= maxX) then
+if p and (not minX or p.X >= minX) and (not maxX or p.X <= maxX) and not isOverTundraIceWater(p) then
 local d = (p - myPos).Magnitude
 if d < math.min(bestDist, maxSearchDist or 950) then
 bestDist = d
@@ -5144,7 +5162,10 @@ end
 return best
 end
 local function tryBuySupplyIfNeeded(myPos, wantThirst)
-if (os.clock() - autoState.shopCooldown) < 12 then return false end
+if (os.clock() - autoState.shopCooldown) < 16 then return false end
+local okShop = (type(MountConfig.ShopOpen) ~= "function") or MountConfig.ShopOpen(raceFolder, "SupplyShop", LocalPlayer)
+if not okShop then return false end
+if getBagStatus() then return false end
 local d = LocalPlayer:FindFirstChild("Data")
 local stats = d and d:FindFirstChild("Stats")
 local bucks = stats and stats:FindFirstChild("Bucks") and stats.Bucks.Value or 0
@@ -5152,24 +5173,28 @@ if bucks < 4 then return false end
 local wsGame = workspace:FindFirstChild("Game")
 local npcs = wsGame and wsGame:FindFirstChild("NPCs")
 if not npcs then return false end
-local bestNpc, bestDist = nil, 2200
+local stgShop = raceFolder:GetAttribute("Stage")
+local starvingShop = (stgShop == 5) and (((LocalPlayer:GetAttribute("SBRHunger") or 100) < 45) or ((LocalPlayer:GetAttribute("SBRThirst") or 100) < 45))
+local maxBackShop = starvingShop and 2400 or 60
+local bestNpc, bestPp, bestDist = nil, nil, (starvingShop and 2600 or 850)
 for _, n in ipairs(npcs:GetChildren()) do
 if n.Name == "Storekeeper" then
 local pp = n:FindFirstChild("SupplyShop", true)
 local hrpN = n:FindFirstChild("HumanoidRootPart")
-if pp and pp.Enabled and hrpN and myPos then
+if pp and pp.Enabled and hrpN and myPos and hrpN.Position.X >= (myPos.X - maxBackShop) then
 local dist = (hrpN.Position - myPos).Magnitude
 if dist < bestDist then
 bestDist = dist
 bestNpc = hrpN
+bestPp = pp
 end
 end
 end
 end
 if bestNpc then
 autoState.shopCooldown = os.clock()
-local buyItem = wantThirst and "Ice Water" or "Cheese Wheel"
-local buyPrice = wantThirst and 4 or 3
+local buyItem = wantThirst and "Ice Water" or (bucks >= 5 and "Meat" or "Apple")
+local buyPrice = wantThirst and 4 or (buyItem == "Meat" and 5 or 3)
 autoState.statusText = "Buying " .. buyItem .. " ($" .. buyPrice .. ")"
 updateAutoplayUI()
 local targetUnder = Vector3.new(bestNpc.Position.X, bestNpc.Position.Y - 3.6, bestNpc.Position.Z)
@@ -5177,9 +5202,21 @@ local cancelFn = function() return (not isAlive()) or (not autoState.matchAutopl
 if stealthNav.tweenUnderground(targetUnder, { depth = 2.0, speed = autoState.speed, lookVec = bestNpc.CFrame.LookVector, cancelFn = cancelFn }) then
 stealthNav.setHold(targetUnder, bestNpc.CFrame.LookVector)
 task.wait(0.15)
+if bestPp and bestPp.Enabled then
+firePromptSafe(bestPp)
+task.wait(0.18)
+end
 pcall(function() mountRemote:FireServer("BuySupply", buyItem, buyPrice) end)
-local fastTick = autoState.matchAutoplay and (raceFolder:GetAttribute("Phase") == "Race") and (LocalPlayer:GetAttribute("RaceTime") == nil)
-task.wait(fastTick and 0.12 or 0.45)
+task.wait(0.25)
+pcall(function()
+local shopGui = LocalPlayer:FindFirstChild("PlayerGui") and LocalPlayer.PlayerGui:FindFirstChild("SBRCamp")
+if shopGui then
+local backBtn = shopGui:FindFirstChild("Back", true)
+if backBtn and backBtn:IsA("GuiButton") and backBtn.Visible then
+for _, c in ipairs(type(getconnections) == "function" and getconnections(backBtn.Activated) or {}) do pcall(function() c:Fire() end) end
+end
+end
+end)
 consumeBestFromBag(90)
 return true
 end
@@ -5585,6 +5622,16 @@ if canWaitMergeFn and not canWaitMergeFn() then
 waitedMergeAborted = true
 break
 end
+if autoState.autoSurvive then
+consumeBestFromBag(99)
+local chM = LocalPlayer.Character
+local hmM = chM and chM:FindFirstChildOfClass("Humanoid")
+local tM = chM and tonumber(chM:GetAttribute("Temperature")) or 0
+if hmM and hmM.Health < 52 and (tM <= -88 or tM >= 90) then
+waitedMergeAborted = true
+break
+end
+end
 autoState.statusText = string.format("Merging (%.0fs) • Waiting %s", getMergeRemaining(), tostring(partInfo.label or partInfo.name))
 updateAutoplayUI()
 task.wait(0.2)
@@ -5596,20 +5643,24 @@ end
 local tWait = os.clock()
 local fireCount = 0
 local lastFire = 0
-while (os.clock() - tWait) < 4.5 and not shouldCancelAuto() do
+local surfTapped = false
+while (os.clock() - tWait) < 6.0 and not shouldCancelAuto() do
 if partInfo.cv.Parent == nil or partInfo.cv:GetAttribute("OnSaddle") == true then
 break
+end
+if typeof(partInfo.cv.Value) == "CFrame" then
+partInfo.pos = partInfo.cv.Value.Position
 end
 local obj, pp = findTakePromptForPart(partInfo.name, partInfo.pos)
 local liveP = (pp and getTargetPos(pp)) or (obj and getTargetPos(obj)) or partInfo.pos
 local rtNow = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-if rtNow and (rtNow.Position - liveP).Magnitude > 3.2 then
-local yPull = (fireCount >= 1) and (liveP.Y - 0.9) or (liveP.Y - 1.4)
+if rtNow and (rtNow.Position - liveP).Magnitude > 3.2 and not surfTapped then
+local yPull = (fireCount >= 2) and (liveP.Y - 0.35) or ((fireCount >= 1) and (liveP.Y - 0.9) or (liveP.Y - 1.4))
 local tightSpot = Vector3.new(liveP.X, yPull, liveP.Z)
 stealthNav.tweenSegment(tightSpot, liveP - rtNow.Position, huntSpd, cancelThis, nil, 1.2)
 stealthNav.setHold(tightSpot)
 end
-if pp and pp.Enabled and (os.clock() - lastFire) >= 0.7 then
+if pp and pp.Enabled and (os.clock() - lastFire) >= 0.65 then
 lastFire = os.clock()
 fireCount += 1
 if fireCount <= 2 then
@@ -5623,8 +5674,26 @@ pp:InputHoldBegin()
 task.wait(0.08)
 pp:InputHoldEnd()
 end)
-else
+firePromptSafe(pp)
+elseif fireCount == 4 then
 firePromptSafe(pp, (RelicConfig and RelicConfig.Hold or 1.5) + 0.15)
+else
+surfTapped = true
+local sideOff = (fireCount % 2 == 0) and 1.2 or -1.2
+local upSpot = Vector3.new(liveP.X + sideOff, liveP.Y + 0.7, liveP.Z)
+local chTap = LocalPlayer.Character
+if stealthNav.active then stealthNav.release(false) end
+if chTap and rtNow then
+rtNow.CFrame = CFrame.lookAt(upSpot, Vector3.new(liveP.X, upSpot.Y, liveP.Z))
+rtNow.AssemblyLinearVelocity = Vector3.zero
+end
+task.wait(0.08)
+firePromptSafe(pp)
+task.wait(0.18)
+if stealthNav.begin() then
+stealthNav.setHold(Vector3.new(liveP.X, liveP.Y - 1.8, liveP.Z))
+end
+surfTapped = false
 end
 elseif not obj then
 autoState.statusText = "Loading " .. tostring(partInfo.label or partInfo.name)
@@ -5650,18 +5719,53 @@ if temp >= 45 then
 consumeBestFromBag(99)
 temp = tonumber(ch:GetAttribute("Temperature")) or temp
 end
+local stgW = raceFolder:GetAttribute("Stage")
 local hmCheck = ch:FindFirstChildOfClass("Humanoid")
 local hotEmergency = (temp >= 84) and ((hmCheck and hmCheck.Health < 98) or temp >= 94)
-if (temp > -42 and not hotEmergency) or not itemRemote then return false end
+local coldThresh = (stgW == 5) and -32 or -42
+if (temp > coldThresh and not hotEmergency) or not itemRemote then return false end
 consumeBestFromBag(99)
-local cooldownNeeded = (hmCheck and hmCheck.Health < 92 and (temp <= -55 or temp >= 84)) and 1.1 or 2.8
+local cooldownNeeded = (hmCheck and hmCheck.Health < 95 and (temp <= -50 or temp >= 84)) and 0.9 or 2.2
 if (os.clock() - (autoState.lastTentAt or 0)) < cooldownNeeded then return false end
 local tentId = nil
 for _, it in ipairs(getDecodedInventory()) do
 if type(it) == "table" and it.Name == "Tent" and it.ID then tentId = it.ID break end
 end
-if not tentId then return false end
 autoState.lastTentAt = os.clock()
+local function warmAtTundraShelterIfClose(maxD)
+if stgW ~= 5 or hotEmergency then return false end
+local shelters = {
+{ name = "Campfire", pos = Vector3.new(-20525, 29.0, -9994), stopTemp = -2 },
+{ name = "Town Shelter", pos = Vector3.new(-19039, 5.0, -8768), stopTemp = -4 },
+}
+local bestSh, bestD = nil, maxD or 420
+for _, sh in ipairs(shelters) do
+local d = (sh.pos - rt.Position).Magnitude
+if d < bestD then
+bestD = d
+bestSh = sh
+end
+end
+if not bestSh then return false end
+autoState.statusText = string.format("Cold (%.0f) • Seeking %s", temp, bestSh.name)
+updateAutoplayUI()
+if stealthNav.tweenUnderground(Vector3.new(bestSh.pos.X, bestSh.pos.Y - 1.5, bestSh.pos.Z), { depth = 2.0, speed = 175, arriveTol = 6.0, cancelFn = shouldCancelFn }) then
+stealthNav.setHold(Vector3.new(bestSh.pos.X, bestSh.pos.Y - 1.5, bestSh.pos.Z))
+local tW = os.clock()
+while (os.clock() - tW) < 22 and not shouldCancelFn() do
+local nowT = tonumber(ch:GetAttribute("Temperature")) or 0
+autoState.statusText = string.format("Warming (%s %.0f)", bestSh.name, nowT)
+updateAutoplayUI()
+if ch:GetAttribute("Temperature") == nil or nowT >= bestSh.stopTemp then break end
+task.wait(0.3)
+end
+return true
+end
+return false
+end
+if not tentId then
+return warmAtTundraShelterIfClose(1800)
+end
 local function getMyTent()
 for _, t in ipairs(CollectionService:GetTagged("SBRPitchedTent")) do
 if t:GetAttribute("Owner") == LocalPlayer.UserId then return t end
@@ -5727,7 +5831,7 @@ local avgY = sumY / nY
 if math.abs(standY - avgY) > 0.55 then return false, nil, nil end
 local tentCenter = Vector3.new(atX, avgY + 4.9, atZ) + lookDir * pitchAhead
 local opBox = OverlapParams.new()
-opBox.FilterType = Enum.OverlapParamsFilterType.Exclude
+opBox.FilterType = Enum.RaycastFilterType.Exclude
 opBox.FilterDescendantsInstances = exclD
 local function boxObstructed(cf, sz)
 for _, bp in ipairs(workspace:GetPartBoundsInBox(cf, sz, opBox)) do
@@ -5877,12 +5981,24 @@ local arrived = stealthNav.tweenUnderground(Vector3.new(restPos.X, restPos.Y - 0
 if arrived then
 if restPp and restPp.Enabled then firePromptSafe(restPp) end
 local tSleep = os.clock()
+local startSleepT = tonumber(ch:GetAttribute("Temperature")) or temp
+local lastProgressT = startSleepT
+local lastProgressAt = tSleep
+local sleepStalled = false
 while (os.clock() - tSleep) < 24 and not shouldCancelFn() do
 local nowT = tonumber(ch:GetAttribute("Temperature")) or 0
+if (not hotEmergency and nowT > lastProgressT + 0.4) or (hotEmergency and nowT < lastProgressT - 0.4) then
+lastProgressT = nowT
+lastProgressAt = os.clock()
+end
 autoState.statusText = string.format(hotEmergency and "Cooling in Tent (%.0f)" or "Warming in Tent (%.0f)", nowT)
 updateAutoplayUI()
-if (not hotEmergency and nowT >= 2) or (hotEmergency and nowT <= 48) then break end
+if (not hotEmergency and (ch:GetAttribute("Temperature") == nil or nowT >= 0)) or (hotEmergency and nowT <= 48) then break end
 if (raceFolder:GetAttribute("Stage") == 2) and (not hotEmergency) and (raceFolder:GetAttribute("PassOpen") ~= false or (tonumber(raceFolder:GetAttribute("PassPlaced")) or 0) >= 3) then break end
+if (not hotEmergency) and (os.clock() - lastProgressAt) >= 4.5 and (nowT <= startSleepT - 2 or nowT <= -65 or ch:GetAttribute("SBRSleeping") ~= true) then
+sleepStalled = true
+break
+end
 if restPp and restPp.Enabled and ch:GetAttribute("SBRSleeping") ~= true then firePromptSafe(restPp) end
 task.wait(0.3)
 end
@@ -5890,16 +6006,34 @@ local tExit = os.clock()
 while ch:GetAttribute("SBRSleeping") == true and (os.clock() - tExit) < 1.2 do
 task.wait(0.08)
 end
-standUprightForTent(restPos.X, restPos.Y, restPos.Z, Vector3.new(0, 0, -1))
+local packPos = myTent and myTent:GetPivot().Position or restPos
+standUprightForTent(packPos.X, packPos.Y, packPos.Z, Vector3.new(0, 0, -1))
+if ch:GetAttribute("SBRSleeping") == true then
+local hmWake = ch:FindFirstChildOfClass("Humanoid")
+if hmWake then
+hmWake.PlatformStand = false
+hmWake.Jump = true
+pcall(function() hmWake:ChangeState(Enum.HumanoidStateType.Jumping) end)
+end
+local tWake = os.clock()
+while ch:GetAttribute("SBRSleeping") == true and (os.clock() - tWake) < 1.2 do
+task.wait(0.06)
+end
+end
 task.wait(0.15)
 for _ = 1, 6 do
 if LocalPlayer:GetAttribute("SBRTent") == "Bag" then break end
 pcall(function() itemRemote:FireServer("Use", "Tent", tentId) end)
 task.wait(0.4)
 end
+if sleepStalled and not shouldCancelFn() then
+warmAtTundraShelterIfClose(4000)
+end
 end
 else
+if not warmAtTundraShelterIfClose(1800) then
 hideHere(rt.Position)
+end
 end
 return true
 end
@@ -6122,6 +6256,14 @@ stealthNav.release(false)
 end
 autoState.statusText = "Starting (" .. tostring(ph) .. ") • Gate Wait"
 updateAutoplayUI()
+return
+end
+if ch:GetAttribute("SBRSleeping") == true then
+if stealthNav.active then stealthNav.release(false) end
+hm.PlatformStand = false
+hm.Jump = true
+pcall(function() hm:ChangeState(Enum.HumanoidStateType.Jumping) end)
+task.wait(0.25)
 return
 end
 if ph ~= "Race" or LocalPlayer:GetAttribute("RaceTime") ~= nil then
@@ -6390,13 +6532,14 @@ end
 end
 end
 local bagFNow = getBagStatus()
-local chestSearchR = isSoon and 900 or ((stg == 3 or stg == 5) and 1650 or 3200)
-local minChestX = isSoon and (stg == 2 and 11700 or (stg == 5 and -15200 or 2000)) or ((stg == 3) and 1500 or (stg == 5 and -16500 or -9500))
+local chestSearchR = isSoon and 900 or ((stg == 2) and 4500 or ((stg == 3 or stg == 5) and 1650 or 3200))
+local minChestX = isSoon and (stg == 2 and 11700 or (stg == 5 and -15200 or 2000)) or ((stg == 2) and 8500 or ((stg == 3) and 1500 or (stg == 5 and -16500 or -9500)))
+local maxChestX = (stg == 2 and (not isSoon)) and 12510 or maxX
 local originPos = (isSoon and stageTarget) or myPos
 local wantT = bagFNow and (thirst < 85) or (thirst <= hunger)
 local wantH = bagFNow and (hunger < 85) or (hunger <= thirst)
-local supPass = findNearbyFoodWaterSource(originPos, wantT, wantH, chestSearchR, true, minChestX, maxX)
-if supPass and (supPass.pos - myPos).Magnitude <= 880 then
+local supPass = findNearbyFoodWaterSource(originPos, wantT, wantH, chestSearchR, true, minChestX, maxChestX)
+if supPass and (supPass.pos - myPos).Magnitude <= 550 and math.abs(supPass.pos.Y - myPos.Y) <= 45 then
 local rbBefore = stealthNav.rubberBandCount or 0
 lootSourceViaPrompt(supPass, stg == 2, isSoon and "Looting " or "Roaming ")
 if (stealthNav.rubberBandCount or 0) > rbBefore and autoState.supplyCooldowns then
@@ -6525,6 +6668,9 @@ end
 local targetPartCpIdx = nil
 if autoState.collectParts and wantMoreStage4Parts and (barrierBlocked or (not anyRivalFinished and rivalDist > (isFinalStg and 520 or 450))) then
 local cPart = getClosestGroundCorpsePart(myPos, courseParts, maxBarrierX, maxPartOffCourse)
+if stg == 6 and cPart and finPos and (myPos - finPos).Magnitude < 5200 and (myPos.X - cPart.pos.X) > 3600 and rivalDist < 2200 then
+cPart = nil
+end
 if cPart and canAffordStage4Part(cPart) then
 local myCpIdx = select(1, getNearestCourseIdxForPos(myPos))
 local partCpIdx = cPart.cpIdx or select(1, getNearestCourseIdxForPos(cPart.pos))
@@ -6569,8 +6715,24 @@ rtNow = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid
 if not rtNow then break end
 local dVec = Vector3.new(cPart.pos.X - rtNow.Position.X, 0, cPart.pos.Z - rtNow.Position.Z)
 if dVec.Magnitude <= 950 or canBeelineCorpse(rtNow.Position, cPart.pos, beelineMax, cPart.cv) then break end
+if autoState.autoSurvive then
+local chTNow = tonumber(ch:GetAttribute("Temperature")) or 0
+if (stg == 5 and chTNow <= -38) or chTNow >= 84 then
+return
+end
+end
 local hopDist = math.min(750, dVec.Magnitude)
 local hopP = rtNow.Position + dVec.Unit * hopDist
+if stg == 5 and isOverTundraIceWater(hopP) then
+local perp = Vector3.new(-dVec.Unit.Z, 0, dVec.Unit.X)
+for _, sideOff in ipairs({ 26, -26, 52, -52 }) do
+local altHop = hopP + perp * sideOff
+if not isOverTundraIceWater(altHop) then
+hopP = altHop
+break
+end
+end
+end
 local hopRefY = rtNow.Position.Y + (cPart.pos.Y - rtNow.Position.Y) * math.clamp(hopDist / math.max(1, dVec.Magnitude), 0, 1)
 autoState.statusText = string.format("Approaching %s (%d left)", tostring(cPart.label or cPart.name), math.round(dVec.Magnitude))
 updateAutoplayUI()
@@ -6590,7 +6752,16 @@ end
 local passTntCount = tonumber(raceFolder:GetAttribute("PassPlaced")) or 0
 local passFuseActive = raceFolder:GetAttribute("PassFuse") ~= nil
 local pendingRelicNow = hasActiveCorpsePart(maxBarrierX)
-local waitPassFarm = (stg == 2) and passBlockedNow and (not targetPartCpIdx) and (not pendingRelicNow) and (passTntCount < 3) and (not passFuseActive) and ((workspace:GetServerTimeNow() - goAt) < 580)
+local hasDynNow = false
+if stg == 2 and passBlockedNow and passTntCount < 3 then
+for _, it in ipairs(getDecodedInventory()) do
+if type(it) == "table" and type(it.Name) == "string" and it.Name:lower():find("dynamite") then
+hasDynNow = true
+break
+end
+end
+end
+local waitPassFarm = (stg == 2) and passBlockedNow and (not targetPartCpIdx) and (not pendingRelicNow) and (passTntCount < 3) and (not passFuseActive) and ((workspace:GetServerTimeNow() - goAt) < 580) and (myPos.X >= 11500 or hasDynNow)
 if waitPassFarm then
 if autoState.collectParts and getMergeRemaining() <= 10 then
 local wildTarget = findSafeWildRelicTarget(myPos, 12350, 6500)
@@ -6605,16 +6776,21 @@ end
 local curTempNow = tonumber(ch:GetAttribute("Temperature")) or 0
 local wantCoolWater = (curTempNow >= 58)
 local dFinPre = finPos and (Vector3.new(myPos.X, 0, myPos.Z) - Vector3.new(finPos.X, 0, finPos.Z)).Magnitude or 1e9
-if autoState.autoSurvive and (hunger < 80 or thirst < 80 or wantCoolWater) and not rivalDangerous then
-if not consumeBestFromBag(wantCoolWater and 99 or 85) and dFinPre > 2500 and (not targetPartCpIdx) and (not pendingRelicNow) and rivalDist > 1100 then
+local starvedNow = (hunger < 32 or thirst < 32)
+local farBehindBarrier = (not starvedNow) and maxBarrierX and (math.abs(myPos.X - maxBarrierX) > 2200) and (hunger >= 20 and thirst >= 20)
+if autoState.autoSurvive and (hunger < 80 or thirst < 80 or wantCoolWater) and not rivalDangerous and not farBehindBarrier and (os.clock() - (autoState.lastForageAt or 0)) >= 14 then
+if not consumeBestFromBag(wantCoolWater and 99 or 85) and dFinPre > 2500 and ((starvedNow) or ((not targetPartCpIdx) and (not pendingRelicNow) and rivalDist > 1100)) then
+local bagIsFull = getBagStatus()
 local forageRange = (hunger < 55 or thirst < 55 or curTempNow >= 74) and 950 or 450
-local sup = findNearbyFoodWaterSource(myPos, wantCoolWater or (thirst <= hunger), (not wantCoolWater) and (hunger < thirst), forageRange, true, nil, maxBarrierX)
+local sup = (not bagIsFull or wantCoolWater) and findNearbyFoodWaterSource(myPos, wantCoolWater or (thirst <= hunger), (not wantCoolWater) and (hunger < thirst), forageRange, true, myPos.X - 40, maxBarrierX) or nil
 local myCpNow = autoState.lastCourseIdx or select(1, getNearestCourseIdxForPos(myPos))
 local supCp = sup and select(1, getNearestCourseIdxForPos(sup.pos)) or 0
-if sup and (sup.pos - myPos).Magnitude <= forageRange and (wantCoolWater or supCp >= myCpNow - 1) then
+if sup and (sup.pos - myPos).Magnitude <= forageRange and (wantCoolWater or supCp >= myCpNow) then
+autoState.lastForageAt = os.clock()
 lootSourceViaPrompt(sup, stg == 2 and (raceFolder:GetAttribute("PassOpen") == false), "Foraging ")
 return
 elseif tryBuySupplyIfNeeded(myPos, wantCoolWater or (thirst <= hunger)) then
+autoState.lastForageAt = os.clock()
 return
 end
 end
@@ -6638,10 +6814,10 @@ local gateMaxX = (stg == 5) and -14120 or 3320
 local streamComplete = (finishPart ~= nil) and (#courseParts > 0) and ((courseParts[#courseParts].Position - finPos).Magnitude <= 900)
 if passBlocked then
 for i = #courseParts, 1, -1 do
-if courseParts[i].Position.X < 12350 then
+if courseParts[i].Position.X < 12230 then
 maxStageCpIdx = i
 local cpPos = courseParts[i].Position
-stageSpot = getFloorTarget(math.min(12280, cpPos.X), cpPos.Y, cpPos.Z)
+stageSpot = getFloorTarget(math.min(12210, cpPos.X), cpPos.Y, cpPos.Z)
 break
 end
 end
@@ -6802,7 +6978,7 @@ local okSeg = stealthNav.tweenSegment(wpTarget, wp.pos - lastPt, autoState.speed
 if shouldCancelAuto() or (raceFolder:GetAttribute("Phase") ~= "Race") or LocalPlayer:GetAttribute("RaceTime") ~= nil then
 return true
 end
-if autoState.autoSurvive and ((tonumber(ch:GetAttribute("Temperature")) or 0) <= -45) and (barrierBlocked or getClosestNonFinishedRivalDist(finPos, fwdFlat) > 850) then
+if autoState.autoSurvive and ((tonumber(ch:GetAttribute("Temperature")) or 0) <= ((stg == 5) and -36 or -45)) and (barrierBlocked or getClosestNonFinishedRivalDist(finPos, fwdFlat) > 850) then
 return true
 end
 if autoState.collectParts then
