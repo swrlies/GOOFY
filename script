@@ -37,7 +37,7 @@ _G.StandOutSBR_Cleanup = nil
 end
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOutSBR_ActiveID = _INSTANCE_ID
-_G.StandOutSBR_Version  = "v94"
+_G.StandOutSBR_Version  = "v104"
 local function isAlive()
 return _G.StandOutSBR_ActiveID == _INSTANCE_ID
 end
@@ -173,7 +173,8 @@ if c and c.set then
 pcall(c.set, val)
 end
 end
-if not cfgStore.raw._v85AutoSpeedFix then
+if not cfgStore.raw._v98AutoSpeedFix then
+cfgStore.raw._v98AutoSpeedFix = true
 cfgStore.raw._v85AutoSpeedFix = true
 cfgStore.raw._v61SbrFix = true
 cfgStore.raw._v58AutoSpeedFix = true
@@ -182,8 +183,8 @@ cfgStore.raw._v33AutoSpeedFix = true
 cfgStore.raw._v30AutoSpeedFix = true
 cfgStore.raw._v29AutoSpeedFix = true
 local curSpd = tonumber(cfgStore.raw["sld:Autoplay Speed"])
-if (not curSpd or curSpd < 175 or curSpd > 198) and cfgStore.controls["sld:Autoplay Speed"] then
-pcall(cfgStore.controls["sld:Autoplay Speed"].set, 192)
+if (not curSpd or curSpd < 194 or curSpd > 198) and cfgStore.controls["sld:Autoplay Speed"] then
+pcall(cfgStore.controls["sld:Autoplay Speed"].set, 196)
 end
 if type(cfgStore.raw["sld:Max Finish Lead (s)"]) == "number" and cfgStore.raw["sld:Max Finish Lead (s)"] > 12 and cfgStore.controls["sld:Max Finish Lead (s)"] then
 pcall(cfgStore.controls["sld:Max Finish Lead (s)"].set, 7)
@@ -643,16 +644,16 @@ end
 stealthNav.holdLook = lookVec
 end
 function stealthNav.getEffectiveSpeed(requestedSpd)
-local req = math.max(60, tonumber(requestedSpd) or 192)
+local req = math.max(60, tonumber(requestedSpd) or 196)
 local nowC = os.clock()
 local sinceRb = nowC - (stealthNav.rubberBandedAt or 0)
-if stealthNav.rbCeiling and sinceRb > 22 and stealthNav.rbCeiling < math.min(req, 194) then
-if not stealthNav.lastCeilingProbeAt or (nowC - stealthNav.lastCeilingProbeAt) >= 8 then
+if stealthNav.rbCeiling and sinceRb > 20 and stealthNav.rbCeiling < math.min(req, 198) then
+if not stealthNav.lastCeilingProbeAt or (nowC - stealthNav.lastCeilingProbeAt) >= 7 then
 stealthNav.lastCeilingProbeAt = nowC
-stealthNav.rbCeiling = math.min(194, stealthNav.rbCeiling + 6)
+stealthNav.rbCeiling = math.min(198, stealthNav.rbCeiling + 6)
 end
 end
-local maxAllowed = stealthNav.rbCeiling or 196
+local maxAllowed = stealthNav.rbCeiling or 198
 if stealthNav.dismountMaxSpeed and sinceRb > 12 and stealthNav.dismountMaxSpeed < math.min(req, maxAllowed) then
 if not stealthNav.lastProbeAt or (nowC - stealthNav.lastProbeAt) >= 6 then
 stealthNav.lastProbeAt = nowC
@@ -678,13 +679,17 @@ local maxDur = math.max(1.4, dur * 2.6 + 1.2)
 local t0 = os.clock()
 local lastStepAt = t0
 local lk = flatDir(lookVec or (targetPos - startPos))
+local minSafeY = (workspace.FallenPartsDestroyHeight or -500) + 60
 local fStart = getFloorY(startPos.X, math.max(startPos.Y, targetPos.Y), startPos.Z, ch, mBody0 and ch)
-if (not mBody0) and fStart and (startPos.Y < (fStart - 4.5) or startPos.Y > (fStart - 0.5)) then
+if (not mBody0) and fStart then
+if startPos.Y > (fStart - 0.5) and targetPos.Y >= (fStart - 4.5) then
 startPos = Vector3.new(startPos.X, fStart - 1.8, startPos.Z)
+elseif startPos.Y < minSafeY then
+startPos = Vector3.new(startPos.X, math.max(minSafeY, fStart - 2.0), startPos.Z)
+end
 end
 local curPos = startPos
 local prevPos = startPos
-local minSafeY = (workspace.FallenPartsDestroyHeight or -500) + 60
 stealthNav.tweening = true
 while isAlive() and stealthNav.active and stealthNav.opId == myOp do
 local nowStep = os.clock()
@@ -816,7 +821,7 @@ local desiredY
 if floorY then
 if stgSeg == 4 and math.abs(targetPos.Y - startPos.Y) < 10 and floorY > (math.max(startPos.Y, targetPos.Y) + 3.2) then
 desiredY = math.max(minSafeY, pathRefY)
-elseif horizDist <= 22 and targetPos.Y < (floorY + 1.0) and targetPos.Y >= (floorY - 6.0) then
+elseif targetPos.Y < (floorY - 0.8) and (horizDist <= 22 or math.abs(targetPos.Y - startPos.Y) <= 4.5) and targetPos.Y >= (floorY - 7.5) then
 desiredY = math.max(minSafeY, targetPos.Y)
 else
 desiredY = math.max(minSafeY, math.min(floorY - 1.8, segCeilY - 4))
@@ -3568,6 +3573,8 @@ local r1 = wsGame:FindFirstChild("Race")
 local r2 = wsGame:FindFirstChild("Race2")
 local rR = wsGame:FindFirstChild("RaceRockies")
 local r3 = wsGame:FindFirstChild("Race3")
+local r5 = wsGame:FindFirstChild("RaceTundra")
+local r6 = wsGame:FindFirstChild("RaceFields")
 if r1 then
 addLandmark("Stage 1 - Start (San Diego Beach)", r1:FindFirstChild("Start"))
 addLandmark("Stage 1 - Finish (Santa Maria)", r1:FindFirstChild("Finish"))
@@ -3581,8 +3588,16 @@ addLandmark("Stage Rockies - Start", rR:FindFirstChild("Start"))
 addLandmark("Stage Rockies - Finish (Canon City)", rR:FindFirstChild("Finish"))
 end
 if r3 then
-addLandmark("Stage 3/Final - Start", r3:FindFirstChild("Start"))
-addLandmark("Stage 3/Final - Finish", r3:FindFirstChild("Finish"))
+addLandmark("Stage 4/NYC - Start", r3:FindFirstChild("Start"))
+addLandmark("Stage 4/NYC - Finish", r3:FindFirstChild("Finish"))
+end
+if r5 then
+addLandmark("Stage 5/Tundra - Start", r5:FindFirstChild("Start"))
+addLandmark("Stage 5/Tundra - Finish", r5:FindFirstChild("Finish"))
+end
+if r6 then
+addLandmark("Stage 6/Fields - Start", r6:FindFirstChild("Start"))
+addLandmark("Stage 6/Fields - Finish", r6:FindFirstChild("Finish"))
 end
 local tentPin = LocalPlayer:GetAttribute("SBROwnTentPin")
 if typeof(tentPin) == "Vector3" then
@@ -4259,7 +4274,7 @@ smartFinish = true,
 hideWaiting = true,
 autoVote = true,
 stage1RequireFirst = true,
-speed = 192,
+speed = 196,
 finishLeadSec = 7,
 chaserSpeed = 95,
 prevRivalDist = nil,
@@ -4387,6 +4402,25 @@ return nil, "Waiting for party leader"
 end
 return "Solo", nil
 end
+function autoState.getStageRouteLabel(stg)
+if not stg then return "?" end
+local names = { [1] = "San Diego", [2] = "Desert", [3] = "Rockies", [4] = "New York", [5] = "Tundra", [6] = "Fields" }
+local stName = names[stg]
+if not stName and okRCQ and type(rcMod) == "table" and type(rcMod.Stages) == "table" and rcMod.Stages[stg] then
+stName = tostring(rcMod.Stages[stg].Land or rcMod.Stages[stg].Map or stg)
+end
+local legStr = ""
+if okRCQ and type(rcMod) == "table" and type(rcMod.Leg) == "function" then
+local okL, leg = pcall(rcMod.Leg, raceFolder, stg)
+if okL and leg then
+legStr = " • Leg " .. tostring(leg) .. "/4"
+end
+end
+if stName then
+return string.format("Stage %d (%s)%s", stg, stName, legStr)
+end
+return "Stage " .. tostring(stg) .. legStr
+end
 local regionBtn, matchStatusLbl, matchDetailLbl
 local function updateAutoplayUI()
 local qMode = LocalPlayer:GetAttribute("SBRQueue")
@@ -4400,9 +4434,11 @@ end
 local inLobby = isInSbrLobby()
 local ph = raceFolder:GetAttribute("Phase")
 if ph ~= nil then
-statusLbl.Text = "Status: In Match (" .. tostring(ph) .. " • Stage " .. tostring(raceFolder:GetAttribute("Stage") or "?") .. ")"
+local stgCur = raceFolder:GetAttribute("Stage")
+statusLbl.Text = "Status: In Match (" .. tostring(ph) .. " • " .. autoState.getStageRouteLabel(stgCur) .. ")"
 statusLbl.TextColor3 = C_ACCENT_SOFT
-detailLbl.Text = "Auto-queue pauses until you return to lobby"
+local rtAttr = raceFolder:GetAttribute("Route")
+detailLbl.Text = rtAttr and ("Route: " .. tostring(rtAttr)) or "Auto-queue pauses until you return to lobby"
 elseif raceFolder:GetAttribute("QueueRace") == true then
 statusLbl.Text = "Status: In Match (Waiting for Players)"
 statusLbl.TextColor3 = C_ACCENT_SOFT
@@ -4445,18 +4481,61 @@ matchStatusLbl.TextColor3 = autoState.matchAutoplay and C_OK or C_TEXT
 matchDetailLbl.Text = string.format("Parts: %d • Pts: %d • Hunger: %d%% • Thirst: %d%%", myParts, pts, hVal, tVal)
 end
 end
-local function tryLobbyQueue(forceNow)
-if not isAlive() or not autoState.autoQueueLobby or autoState.queuing then return end
-if not isInSbrLobby() then return end
-if LocalPlayer:GetAttribute("SBRQueue") or LocalPlayer:GetAttribute("SBRQueueFound") then return end
-local now = os.clock()
-if not forceNow and (now - autoState.lastQueueAttempt) < 3.5 then return end
-local mode = getQueueMode()
-if not mode then return end
+function autoState.getLobbyHideAnchor()
 local wsGame = workspace:FindFirstChild("Game")
 local npcs = wsGame and wsGame:FindFirstChild("NPCs")
 local npc = npcs and npcs:FindFirstChild("SBR Attendant")
 local npcHrp = npc and npc:FindFirstChild("HumanoidRootPart")
+if not npcHrp then return nil end
+local npcLook = npcHrp.CFrame.LookVector
+local behind = npcHrp.Position - npcLook * 2.5
+local hideSpot = Vector3.new(behind.X, npcHrp.Position.Y - 5.2, behind.Z)
+local regSpot = Vector3.new(behind.X, npcHrp.Position.Y - 4.0, behind.Z)
+return npcHrp, npcLook, hideSpot, regSpot
+end
+function autoState.maintainLobbyUnderground()
+if not isAlive() or not isInSbrLobby() then return end
+if not (autoState.autoQueueLobby or autoState.hideWaiting or autoState.matchAutoplay) then return end
+if autoState.queuing or stealthNav.tweening then return end
+local ch = LocalPlayer.Character
+local rt = ch and ch:FindFirstChild("HumanoidRootPart")
+local hm = ch and ch:FindFirstChildOfClass("Humanoid")
+if not ch or not rt or not hm or hm.Health <= 0 then return end
+local npcHrp, npcLook, hideSpot = autoState.getLobbyHideAnchor()
+if not hideSpot then
+local curHide = Vector3.new(rt.Position.X, rt.Position.Y - 5.2, rt.Position.Z)
+if not stealthNav.active then
+stealthNav.begin()
+end
+if rt.Position.Y > (curHide.Y + 0.8) then
+stealthNav.setHold(stealthNav.holdPos or curHide, rt.CFrame.LookVector)
+end
+return
+end
+if not stealthNav.active then
+stealthNav.begin()
+end
+if (rt.Position - hideSpot).Magnitude > 14 and (rt.Position - npcHrp.Position).Magnitude < 160 then
+stealthNav.tweenSegment(Vector3.new(hideSpot.X, math.min(rt.Position.Y, hideSpot.Y), hideSpot.Z), npcLook, 150, function()
+return (not isAlive()) or (not isInSbrLobby()) or autoState.queuing
+end)
+end
+if isAlive() and isInSbrLobby() and not autoState.queuing then
+stealthNav.setHold(hideSpot, npcLook)
+end
+end
+local function tryLobbyQueue(forceNow)
+if not isAlive() or not autoState.autoQueueLobby or autoState.queuing then return end
+if not isInSbrLobby() then return end
+if LocalPlayer:GetAttribute("SBRQueue") or LocalPlayer:GetAttribute("SBRQueueFound") then
+autoState.maintainLobbyUnderground()
+return
+end
+local now = os.clock()
+if not forceNow and (now - autoState.lastQueueAttempt) < 3.5 then return end
+local mode = getQueueMode()
+if not mode then return end
+local npcHrp, npcLook, hideSpot, regSpot = autoState.getLobbyHideAnchor()
 local ch = LocalPlayer.Character
 local rt = ch and ch:FindFirstChild("HumanoidRootPart")
 local hm = ch and ch:FindFirstChildOfClass("Humanoid")
@@ -4468,19 +4547,19 @@ local function shouldAbort()
 return (not isAlive()) or (not autoState.autoQueueLobby) or (not isInSbrLobby()) or (LocalPlayer:GetAttribute("SBRQueue") ~= nil)
 end
 pcall(function()
-local npcLook = npcHrp.CFrame.LookVector
-local behind = npcHrp.Position - npcLook * 2.5
-local regSpot = npcHrp.Position - npcLook * 2.0 - Vector3.new(0, 3.2, 0)
-local hideSpot = Vector3.new(behind.X, npcHrp.Position.Y - 4.5, behind.Z)
-if (rt.Position - npcHrp.Position).Magnitude > 9 or rt.Position.Y > npcHrp.Position.Y - 1.2 then
-if not stealthNav.tweenUnderground(regSpot, { depth = 3.2, speed = 200, lookVec = npcLook, cancelFn = shouldAbort }) then
-return
-end
-else
+if not stealthNav.active then
 stealthNav.begin()
 end
+local targetSub = Vector3.new(regSpot.X, math.min(rt.Position.Y, regSpot.Y), regSpot.Z)
+if (rt.Position - regSpot).Magnitude > 6 or rt.Position.Y > (npcHrp.Position.Y - 3.6) then
+stealthNav.tweenSegment(targetSub, npcLook, 175, shouldAbort)
+end
 if shouldAbort() then
-if not isInSbrLobby() and not autoState.matchAutoplay then stealthNav.release(false) end
+if isInSbrLobby() and (autoState.autoQueueLobby or autoState.hideWaiting) then
+stealthNav.setHold(hideSpot, npcLook)
+elseif not isInSbrLobby() and not autoState.matchAutoplay then
+stealthNav.release(false)
+end
 return
 end
 stealthNav.setHold(regSpot, npcLook)
@@ -4489,7 +4568,11 @@ while (os.clock() - tHold) < 0.25 and not shouldAbort() do
 task.wait(0.05)
 end
 if shouldAbort() then
-if not isInSbrLobby() and not autoState.matchAutoplay then stealthNav.release(false) end
+if isInSbrLobby() and (autoState.autoQueueLobby or autoState.hideWaiting) then
+stealthNav.setHold(hideSpot, npcLook)
+elseif not isInSbrLobby() and not autoState.matchAutoplay then
+stealthNav.release(false)
+end
 return
 end
 mountRemote:FireServer("Register", mode)
@@ -4498,7 +4581,7 @@ while (os.clock() - tReg) < 1.4 and isAlive() and autoState.autoQueueLobby and n
 task.wait(0.05)
 end
 if not LocalPlayer:GetAttribute("SBRQueue") and not shouldAbort() then
-local closer = npcHrp.Position - Vector3.new(0, 2.0, 0)
+local closer = Vector3.new(npcHrp.Position.X, npcHrp.Position.Y - 3.8, npcHrp.Position.Z)
 stealthNav.setHold(closer, npcLook)
 task.wait(0.15)
 mountRemote:FireServer("Register", mode)
@@ -4507,15 +4590,17 @@ while (os.clock() - tReg2) < 1.2 and isAlive() and autoState.autoQueueLobby and 
 task.wait(0.05)
 end
 end
-if LocalPlayer:GetAttribute("SBRQueue") and autoState.autoQueueLobby and isInSbrLobby() then
+if isInSbrLobby() and (autoState.autoQueueLobby or autoState.hideWaiting) then
+if (rt.Position - hideSpot).Magnitude > 2.5 then
 stealthNav.tweenSegment(hideSpot, npcLook, 150, function()
-return (not isAlive()) or (not autoState.autoQueueLobby) or (not isInSbrLobby())
+return (not isAlive()) or (not isInSbrLobby())
 end)
-if isAlive() and autoState.autoQueueLobby and isInSbrLobby() then
+end
+if isAlive() and isInSbrLobby() then
 stealthNav.setHold(hideSpot, npcLook)
 end
-elseif not autoState.autoQueueLobby or (not isInSbrLobby() and not autoState.matchAutoplay) then
-stealthNav.release(isInSbrLobby())
+elseif not isInSbrLobby() and not autoState.matchAutoplay then
+stealthNav.release(false)
 end
 end)
 autoState.queuing = false
@@ -4526,13 +4611,14 @@ makeToggle(tabAuto.body, "Auto Queue in Lobby", false, 3, function(v)
 autoState.autoQueueLobby = v
 autoState.lastQueueAttempt = 0
 if v then
+autoState.maintainLobbyUnderground()
 tryLobbyQueue(true)
 else
 if LocalPlayer:GetAttribute("SBRQueue") and not LocalPlayer:GetAttribute("SBRQueueFound") and raceVoteRemote then
 pcall(function() raceVoteRemote:FireServer("LeaveQueue") end)
 end
-if stealthNav.active and not autoState.matchAutoplay then
-task.spawn(function() stealthNav.release(true) end)
+if stealthNav.active and not autoState.matchAutoplay and not (isInSbrLobby() and autoState.hideWaiting) then
+task.spawn(function() stealthNav.release(false) end)
 end
 end
 updateAutoplayUI()
@@ -4587,23 +4673,57 @@ matchDetailLbl.Position = UDim2.fromOffset(0, 16)
 matchDetailLbl.Size = UDim2.new(1, 0, 0, 14)
 matchDetailLbl.TextXAlignment = Enum.TextXAlignment.Left
 matchDetailLbl.Parent = matchCard
+local STAGE_MARKERS = {
+[1] = "Race",
+[2] = "Race2",
+[3] = "RaceRockies",
+[4] = "Race3",
+[5] = "RaceTundra",
+[6] = "RaceFields",
+}
+local STAGE_FINISH_FALLBACK = {
+[1] = Vector3.new(2890, -126.5, -23667),
+[2] = Vector3.new(15500.5, -125.95, -21552.15),
+[3] = Vector3.new(12125, 38, -12622),
+[4] = Vector3.new(-11171.7, 0.6, -22000),
+[5] = Vector3.new(-12670, 2.75, -10174),
+[6] = Vector3.new(35209.9, 16, -12287.4),
+}
 local function getStageRaceModel(stg)
 local wsGame = workspace:FindFirstChild("Game")
 if not wsGame then return nil end
-if stg == 1 then return wsGame:FindFirstChild("Race")
-elseif stg == 2 then return wsGame:FindFirstChild("Race2")
-elseif stg == 3 then return wsGame:FindFirstChild("RaceRockies")
-elseif stg == 4 then return wsGame:FindFirstChild("Race3")
+local stInfo = (okRCQ and type(rcMod) == "table" and type(rcMod.Stages) == "table") and rcMod.Stages[stg] or nil
+local mName = (stInfo and type(stInfo.Markers) == "string" and stInfo.Markers) or STAGE_MARKERS[stg] or "Race"
+return wsGame:FindFirstChild(mName) or wsGame:FindFirstChild("Race")
 end
-return wsGame:FindFirstChild("Race")
+local function isFirstRouteLeg(stg)
+if okRCQ and type(rcMod) == "table" and type(rcMod.Leg) == "function" then
+local okL, leg = pcall(rcMod.Leg, raceFolder, stg)
+if okL and leg ~= nil then return leg == 1 end
 end
-local courseCache = {}
+return stg == 1
+end
+local function isFinalRouteStage(stg)
+if okRCQ and type(rcMod) == "table" and type(rcMod.Next) == "function" then
+local okN, nxt = pcall(rcMod.Next, raceFolder, stg)
+if okN then return nxt == nil end
+end
+return stg == 4
+end
+local function getStageFinishPos(stg, raceMdl)
+local finP = raceMdl and raceMdl:FindFirstChild("Finish")
+if finP and finP:IsA("BasePart") then return finP.Position, finP end
+if okRCQ and type(rcMod) == "table" then
+if stg == 2 and typeof(rcMod.HarborFinish) == "Vector3" then return rcMod.HarborFinish, nil end
+if type(rcMod.FinishTables) == "table" and typeof(rcMod.FinishTables[stg]) == "Vector3" then
+return rcMod.FinishTables[stg], nil
+end
+end
+return STAGE_FINISH_FALLBACK[stg], nil
+end
 local function getSortedCourseParts(raceMdl)
 local cf = raceMdl and raceMdl:FindFirstChild("Course")
 if not cf then return {} end
-if courseCache[cf] and #courseCache[cf] > 0 then
-return courseCache[cf]
-end
 local list = {}
 for _, p in ipairs(cf:GetChildren()) do
 if p:IsA("BasePart") then table.insert(list, p) end
@@ -4613,7 +4733,6 @@ local na, nb = tonumber(a.Name), tonumber(b.Name)
 if na and nb then return na < nb end
 return a.Name < b.Name
 end)
-courseCache[cf] = list
 return list
 end
 local function firePromptSafe(pp, forceHoldSec)
@@ -5111,7 +5230,9 @@ end
 end
 if #chosen == 0 then return false end
 autoState.boughtSupplyFinish = true
-autoState.statusText = string.format("Stocking Stage %d Supplies ($%d)", (tonumber(raceFolder:GetAttribute("Stage")) or 1) + 1, total)
+local curStgN = tonumber(raceFolder:GetAttribute("Stage")) or 1
+local nxtStgN = (okRCQ and type(rcMod) == "table" and type(rcMod.Next) == "function" and select(2, pcall(rcMod.Next, raceFolder, curStgN))) or (curStgN + 1)
+autoState.statusText = string.format("Stocking Stage %s Supplies ($%d)", tostring(nxtStgN or (curStgN + 1)), total)
 updateAutoplayUI()
 local targetUnder = Vector3.new(bestNpc.Position.X, bestNpc.Position.Y - 3.6, bestNpc.Position.Z)
 if stealthNav.tweenUnderground(targetUnder, { depth = 2.0, speed = math.min(autoState.speed, 165), lookVec = bestNpc.CFrame.LookVector, cancelFn = shouldCancelAuto }) then
@@ -5131,6 +5252,21 @@ local ch = LocalPlayer.Character
 local hm = ch and ch:FindFirstChildOfClass("Humanoid")
 return (not ch) or (not hm) or hm.Health <= 0
 end
+local function hasActiveCorpsePart(maxX)
+if not autoState.collectParts then return false end
+local now = os.clock()
+for _, cv in ipairs(relicsLive:GetChildren()) do
+if cv:IsA("CFrameValue") and cv:GetAttribute("OnSaddle") ~= true then
+if not maxX or cv.Value.Position.X < maxX then
+local cd = autoState.partCooldowns[cv]
+if not cd or (cd - now) <= 4.0 then
+return true
+end
+end
+end
+end
+return false
+end
 local function lootSourceViaPrompt(srcInfo, wantDynamite, statusTag)
 if not srcInfo or not srcInfo.pp or not srcInfo.pos then return false end
 local ch = LocalPlayer.Character
@@ -5141,7 +5277,15 @@ updateAutoplayUI()
 local fChest = stealthNav.getFloorY and stealthNav.getFloorY(srcInfo.pos.X, srcInfo.pos.Y, srcInfo.pos.Z, ch, nil) or srcInfo.pos.Y
 local targetY = math.max(srcInfo.pos.Y - 3.6, math.min(srcInfo.pos.Y - 1.5, (fChest or srcInfo.pos.Y) - 2.0))
 local underC = Vector3.new(srcInfo.pos.X, targetY, srcInfo.pos.Z)
-if not stealthNav.tweenUnderground(underC, { depth = 1.8, speed = math.min(autoState.speed, 184), arriveTol = 2.0, cancelFn = shouldCancelAuto }) then
+local isPassiveLoot = (statusTag == "Roaming " or statusTag == "Foraging ")
+local stgLoot = tonumber(raceFolder:GetAttribute("Stage")) or 1
+local lootMaxX = (stgLoot == 2 and raceFolder:GetAttribute("PassOpen") == false and 12350) or (stgLoot == 3 and raceFolder:GetAttribute("Gate") == 0 and 3340) or nil
+local cancelLoot = function()
+if shouldCancelAuto() then return true end
+if isPassiveLoot and hasActiveCorpsePart(lootMaxX) then return true end
+return false
+end
+if not stealthNav.tweenUnderground(underC, { depth = 1.8, speed = math.min(autoState.speed, 184), arriveTol = 2.0, cancelFn = cancelLoot }) then
 return false
 end
 stealthNav.setHold(underC)
@@ -5493,7 +5637,7 @@ if autoState.lockedPartCv == partInfo.cv then autoState.lockedPartCv = nil end
 if gotIt then
 autoState.stagePartsPicked = (autoState.stagePartsPicked or 0) + 1
 else
-autoState.partCooldowns[partInfo.cv] = os.clock() + 3.5
+autoState.partCooldowns[partInfo.cv] = os.clock() + 1.2
 end
 if autoState.hideWaiting and not shouldCancelAuto() then
 stealthNav.setHold(Vector3.new(partInfo.pos.X, (fPart or partInfo.pos.Y) - 2.2, partInfo.pos.Z))
@@ -5504,12 +5648,13 @@ local function warmUpInTentIfCold(ch, rt, shouldCancelFn, courseParts)
 local temp = tonumber(ch:GetAttribute("Temperature")) or 0
 if temp >= 45 then
 consumeBestFromBag(99)
-return false
+temp = tonumber(ch:GetAttribute("Temperature")) or temp
 end
-if temp > -42 or not itemRemote then return false end
-consumeBestFromBag(99)
 local hmCheck = ch:FindFirstChildOfClass("Humanoid")
-local cooldownNeeded = (hmCheck and hmCheck.Health < 92 and temp <= -55) and 1.4 or 3.5
+local hotEmergency = (temp >= 84) and ((hmCheck and hmCheck.Health < 98) or temp >= 94)
+if (temp > -42 and not hotEmergency) or not itemRemote then return false end
+consumeBestFromBag(99)
+local cooldownNeeded = (hmCheck and hmCheck.Health < 92 and (temp <= -55 or temp >= 84)) and 1.1 or 2.8
 if (os.clock() - (autoState.lastTentAt or 0)) < cooldownNeeded then return false end
 local tentId = nil
 for _, it in ipairs(getDecodedInventory()) do
@@ -5523,7 +5668,30 @@ if t:GetAttribute("Owner") == LocalPlayer.UserId then return t end
 end
 return nil
 end
-local function isFlatDryTentSpot(atX, refY, atZ)
+local campObj = ReplicatedStorage:FindFirstChild("SBR") and ReplicatedStorage.SBR:FindFirstChild("Camp")
+local pitchAhead = (campObj and tonumber(campObj:GetAttribute("PitchAhead"))) or 7
+local yawDirs = {}
+for a = 0, 7 do
+local ang = a * (math.pi / 4)
+table.insert(yawDirs, Vector3.new(math.cos(ang), 0, math.sin(ang)))
+end
+local function hasTentAlertError()
+local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+local al = pg and pg:FindFirstChild("AlertAlt")
+if not al then return false end
+local buf = {}
+for _, d in ipairs(al:GetDescendants()) do
+if d:IsA("TextLabel") and d.Visible and d.Name:sub(1, 5) == "Group" and d.Text ~= "" then
+table.insert(buf, d.Text:lower())
+end
+end
+if #buf == 0 then return false end
+local msg = table.concat(buf, "")
+return msg:find("flat") ~= nil or msg:find("clear") ~= nil or msg:find("closer") ~= nil
+end
+local function isClearFlatTentSpot(atX, refY, atZ, lookDir)
+lookDir = lookDir or Vector3.new(0, 0, -1)
+local rightDir = Vector3.new(-lookDir.Z, 0, lookDir.X)
 local rpDry = RaycastParams.new()
 rpDry.FilterType = Enum.RaycastFilterType.Exclude
 rpDry.RespectCanCollide = true
@@ -5531,64 +5699,102 @@ rpDry.IgnoreWater = false
 local exclD = { ch }
 if stealthNav.mountModel then table.insert(exclD, stealthNav.mountModel) end
 rpDry.FilterDescendantsInstances = exclD
-local minY, maxY = 1e9, -1e9
-for _, off in ipairs({ {0, 0}, {4.2, 0}, {-4.2, 0}, {0, 4.2}, {0, -4.2} }) do
-local hitD = workspace:Raycast(Vector3.new(atX + off[1], refY + 26, atZ + off[2]), Vector3.new(0, -120, 0), rpDry)
-if not hitD or hitD.Material == Enum.Material.Water then
-return false, nil
+local rayStartY = refY + 55
+local function probePoint(px, pz)
+local hitD = workspace:Raycast(Vector3.new(px, rayStartY, pz), Vector3.new(0, -170, 0), rpDry)
+if not hitD or hitD.Material == Enum.Material.Water or hitD.Normal.Y < 0.965 then return nil end
+if hitD.Instance.Name:lower():find("water") then return nil end
+local mAnc = hitD.Instance:FindFirstAncestorOfClass("Model")
+if mAnc and CollectionService:HasTag(mAnc, "SBRPitchedTent") then return nil end
+return hitD.Position.Y
 end
-if hitD.Position.Y < minY then minY = hitD.Position.Y end
-if hitD.Position.Y > maxY then maxY = hitD.Position.Y end
+local standY = probePoint(atX, atZ)
+if not standY then return false, nil, nil end
+local minY, maxY, sumY, nY = standY, standY, standY, 1
+for _, u in ipairs({ -6, 0, 6 }) do
+for _, v in ipairs({ -6.5, 0, 6.5 }) do
+local ptXZ = Vector3.new(atX, 0, atZ) + lookDir * (pitchAhead + v) + rightDir * u
+local py = probePoint(ptXZ.X, ptXZ.Z)
+if not py then return false, nil, nil end
+if py < minY then minY = py end
+if py > maxY then maxY = py end
+sumY = sumY + py
+nY = nY + 1
 end
-if (maxY - minY) > 0.78 then
-return false, nil
 end
-return true, (minY + maxY) * 0.5
+if (maxY - minY) > 0.65 then return false, nil, nil end
+local avgY = sumY / nY
+if math.abs(standY - avgY) > 0.55 then return false, nil, nil end
+local tentCenter = Vector3.new(atX, avgY + 4.9, atZ) + lookDir * pitchAhead
+local opBox = OverlapParams.new()
+opBox.FilterType = Enum.OverlapParamsFilterType.Exclude
+opBox.FilterDescendantsInstances = exclD
+local function boxObstructed(cf, sz)
+for _, bp in ipairs(workspace:GetPartBoundsInBox(cf, sz, opBox)) do
+local mAnc = bp:FindFirstAncestorOfClass("Model")
+if mAnc and CollectionService:HasTag(mAnc, "SBRPitchedTent") then return true end
+if bp.CanCollide and not (bp.Transparency >= 0.95) then
+local halfY = (math.abs(bp.CFrame.UpVector.Y) * bp.Size.Y + math.abs(bp.CFrame.RightVector.Y) * bp.Size.X + math.abs(bp.CFrame.LookVector.Y) * bp.Size.Z) * 0.5
+if (bp.Position.Y + halfY) > (avgY + 0.6) then
+return true
+end
+end
+end
+return false
+end
+local tentCF = CFrame.lookAt(tentCenter, tentCenter + lookDir)
+if boxObstructed(tentCF, Vector3.new(12.2, 8.2, 14.4)) then return false, nil, nil end
+if boxObstructed(CFrame.new(atX, avgY + 3.4, atZ), Vector3.new(3.2, 5.2, 3.2)) then return false, nil, nil end
+return true, avgY, lookDir
 end
 local function findTentCandidates(originPos)
 local cands = {}
-local ok0, y0 = isFlatDryTentSpot(originPos.X, originPos.Y, originPos.Z)
-if ok0 then table.insert(cands, Vector3.new(originPos.X, y0, originPos.Z)) end
-for _, rad in ipairs({ 14, 28, 46, 68 }) do
+for _, dir0 in ipairs(yawDirs) do
+local ok0, y0 = isClearFlatTentSpot(originPos.X, originPos.Y, originPos.Z, dir0)
+if ok0 then
+table.insert(cands, { pos = Vector3.new(originPos.X, y0, originPos.Z), dir = dir0 })
+if #cands >= 3 then return cands end
+break
+end
+end
+for _, rad in ipairs({ 16, 32, 52, 78, 115, 160, 215 }) do
 for a = 0, 7 do
 local ang = a * (math.pi / 4)
 local px = originPos.X + math.cos(ang) * rad
 local pz = originPos.Z + math.sin(ang) * rad
-local okP, py = isFlatDryTentSpot(px, originPos.Y, pz)
+for dIdx = 1, #yawDirs, 2 do
+local okP, py = isClearFlatTentSpot(px, originPos.Y, pz, yawDirs[dIdx])
 if okP then
-table.insert(cands, Vector3.new(px, py, pz))
-if #cands >= 3 then break end
+table.insert(cands, { pos = Vector3.new(px, py, pz), dir = yawDirs[dIdx] })
+if #cands >= 3 then return cands end
+break
 end
 end
-if #cands >= 3 then break end
+end
 end
 if courseParts and #courseParts > 0 then
-local bIdx, secondIdx, bD1, bD2 = 1, nil, 1e18, 1e18
+local cpIdx = {}
 for i, cp in ipairs(courseParts) do
-local d = (cp.Position - originPos).Magnitude
-if d < bD1 then
-bD2 = bD1; secondIdx = bIdx; bD1 = d; bIdx = i
-elseif d < bD2 then
-bD2 = d; secondIdx = i
+table.insert(cpIdx, { cp = cp, d = (cp.Position - originPos).Magnitude })
+end
+table.sort(cpIdx, function(a, b) return a.d < b.d end)
+for i = 1, math.min(6, #cpIdx) do
+local cp = cpIdx[i].cp.Position
+for _, dirC in ipairs(yawDirs) do
+local okC, cy = isClearFlatTentSpot(cp.X, cp.Y, cp.Z, dirC)
+if okC then
+table.insert(cands, { pos = Vector3.new(cp.X, cy, cp.Z), dir = dirC })
+if #cands >= 3 then return cands end
+break
 end
 end
-for _, idxC in ipairs({ bIdx, secondIdx }) do
-if idxC and courseParts[idxC] then
-local cp = courseParts[idxC].Position
-local okC, cy = isFlatDryTentSpot(cp.X, cp.Y, cp.Z)
-table.insert(cands, Vector3.new(cp.X, okC and cy or cp.Y, cp.Z))
 end
-end
-end
-if #cands == 0 then
-table.insert(cands, originPos)
 end
 return cands
 end
-autoState.statusText = string.format("Cold (%.0f) • Finding Flat Ground", temp)
-updateAutoplayUI()
-local function standUprightForTent(atX, refY, atZ)
-local fY = stealthNav.getFloorY and stealthNav.getFloorY(atX, refY + 12, atZ, ch, nil) or refY
+local function standUprightForTent(atX, refY, atZ, lookDir)
+lookDir = lookDir or Vector3.new(0, 0, -1)
+local fY = stealthNav.getFloorY and stealthNav.getFloorY(atX, refY + 18, atZ, ch, nil) or refY
 if stealthNav.active then stealthNav.release(false) end
 local hmNow = ch:FindFirstChildOfClass("Humanoid")
 for _, desc in ipairs(ch:GetDescendants()) do
@@ -5601,13 +5807,14 @@ hmNow.AutoRotate = true
 hmNow.PlatformStand = false
 hmNow.Sit = false
 end
-rt.CFrame = CFrame.new(atX, fY + 2.6, atZ)
+local standPt = Vector3.new(atX, fY + 2.6, atZ)
+rt.CFrame = CFrame.lookAt(standPt, standPt + lookDir)
 rt.AssemblyLinearVelocity = Vector3.zero
 rt.AssemblyAngularVelocity = Vector3.zero
 if hmNow then pcall(function() hmNow:ChangeState(Enum.HumanoidStateType.Running) end) end
 local tG = os.clock()
-while (os.clock() - tG) < 1.2 and not shouldCancelFn() do
-if hmNow and hmNow.FloorMaterial ~= Enum.Material.Air and rt.AssemblyLinearVelocity.Magnitude < 2.5 then
+while (os.clock() - tG) < 1.0 and not shouldCancelFn() do
+if hmNow and hmNow.FloorMaterial ~= Enum.Material.Air and rt.AssemblyLinearVelocity.Magnitude < 2.2 then
 break
 end
 if hmNow then pcall(function() hmNow:ChangeState(Enum.HumanoidStateType.Running) end) end
@@ -5616,21 +5823,48 @@ end
 task.wait(0.15)
 end
 local myTent = getMyTent()
-if LocalPlayer:GetAttribute("SBRTent") == "Bag" or not myTent then
+if LocalPlayer:GetAttribute("SBRTent") == "Ground" and not myTent then
+local tentPin = LocalPlayer:GetAttribute("SBROwnTentPin")
+if typeof(tentPin) == "Vector3" and (tentPin - rt.Position).Magnitude < 22000 then
+autoState.statusText = string.format("Cold (%.0f) • Returning to Tent", temp)
+updateAutoplayUI()
+stealthNav.tweenUnderground(Vector3.new(tentPin.X, tentPin.Y - 1.5, tentPin.Z), { depth = 2.0, speed = 175, arriveTol = 6.0, cancelFn = shouldCancelFn })
+myTent = getMyTent()
+end
+end
+if LocalPlayer:GetAttribute("SBRTent") == "Bag" and not myTent then
+autoState.statusText = string.format("Cold (%.0f) • Finding Flat Ground", temp)
+updateAutoplayUI()
 local cands = findTentCandidates(rt.Position)
-for attempt, spot in ipairs(cands) do
+if #cands == 0 then
+if courseParts and #courseParts > 0 then
+local nextCp = courseParts[math.min(#courseParts, 2)].Position
+autoState.statusText = string.format("Cold (%.0f) • Seeking Clear Ground", temp)
+updateAutoplayUI()
+stealthNav.tweenUnderground(Vector3.new(nextCp.X, nextCp.Y - 2.0, nextCp.Z), { depth = 2.0, speed = 175, arriveTol = 8.0, cancelFn = shouldCancelFn })
+cands = findTentCandidates(rt.Position)
+end
+end
+for attempt, cand in ipairs(cands) do
 if attempt > 3 or shouldCancelFn() then break end
-if (Vector3.new(spot.X - rt.Position.X, 0, spot.Z - rt.Position.Z)).Magnitude > 6 then
-stealthNav.tweenUnderground(Vector3.new(spot.X, spot.Y - 2.0, spot.Z), { depth = 2.0, speed = 165, arriveTol = 2.2, cancelFn = shouldCancelFn })
+local spot = cand.pos
+if (Vector3.new(spot.X - rt.Position.X, 0, spot.Z - rt.Position.Z)).Magnitude > 5 then
+stealthNav.tweenUnderground(Vector3.new(spot.X, spot.Y - 2.0, spot.Z), { depth = 2.0, speed = 170, arriveTol = 2.0, cancelFn = shouldCancelFn })
 end
 autoState.statusText = string.format("Cold (%.0f) • Pitching Tent (#%d)", temp, attempt)
 updateAutoplayUI()
-standUprightForTent(spot.X, spot.Y, spot.Z)
+standUprightForTent(spot.X, spot.Y, spot.Z, cand.dir)
 pcall(function() itemRemote:FireServer("Use", "Tent", tentId) end)
 local tP = os.clock()
-while not myTent and (os.clock() - tP) < 1.6 and not shouldCancelFn() do
+while not myTent and (os.clock() - tP) < 1.35 and not shouldCancelFn() do
 myTent = getMyTent()
-task.wait(0.1)
+if myTent or LocalPlayer:GetAttribute("SBRTent") == "Ground" then break end
+if (os.clock() - tP) > 0.25 and hasTentAlertError() then break end
+task.wait(0.08)
+end
+if not myTent and LocalPlayer:GetAttribute("SBRTent") == "Ground" then
+task.wait(0.25)
+myTent = getMyTent()
 end
 if myTent then break end
 end
@@ -5645,19 +5879,23 @@ if restPp and restPp.Enabled then firePromptSafe(restPp) end
 local tSleep = os.clock()
 while (os.clock() - tSleep) < 24 and not shouldCancelFn() do
 local nowT = tonumber(ch:GetAttribute("Temperature")) or 0
-autoState.statusText = string.format("Warming in Tent (%.0f)", nowT)
+autoState.statusText = string.format(hotEmergency and "Cooling in Tent (%.0f)" or "Warming in Tent (%.0f)", nowT)
 updateAutoplayUI()
-if nowT >= 2 then break end
-if (raceFolder:GetAttribute("Stage") == 2) and (raceFolder:GetAttribute("PassOpen") ~= false or (tonumber(raceFolder:GetAttribute("PassPlaced")) or 0) >= 3) then break end
+if (not hotEmergency and nowT >= 2) or (hotEmergency and nowT <= 48) then break end
+if (raceFolder:GetAttribute("Stage") == 2) and (not hotEmergency) and (raceFolder:GetAttribute("PassOpen") ~= false or (tonumber(raceFolder:GetAttribute("PassPlaced")) or 0) >= 3) then break end
 if restPp and restPp.Enabled and ch:GetAttribute("SBRSleeping") ~= true then firePromptSafe(restPp) end
 task.wait(0.3)
 end
-standUprightForTent(restPos.X, restPos.Y, restPos.Z)
-task.wait(0.2)
-for _ = 1, 3 do
+local tExit = os.clock()
+while ch:GetAttribute("SBRSleeping") == true and (os.clock() - tExit) < 1.2 do
+task.wait(0.08)
+end
+standUprightForTent(restPos.X, restPos.Y, restPos.Z, Vector3.new(0, 0, -1))
+task.wait(0.15)
+for _ = 1, 6 do
 if LocalPlayer:GetAttribute("SBRTent") == "Bag" then break end
 pcall(function() itemRemote:FireServer("Use", "Tent", tentId) end)
-task.wait(0.45)
+task.wait(0.4)
 end
 end
 else
@@ -5844,10 +6082,14 @@ autoState.lockedPartCv = nil
 autoState.finishTailWays = nil
 autoState.mergeBuildingPos = nil
 autoState.mergeBuildingFin = nil
+if stealthNav.active then
+stealthNav.release(false)
 end
-if stg == 1 then
+end
+if isFirstRouteLeg(stg) then
 autoState.stage1LostFirst = false
 autoState.stage1FailedDNF = false
+autoState.stage1ConfirmedFirst = false
 end
 stealthNav.holdPos = nil
 table.clear(autoState.partCooldowns)
@@ -5866,9 +6108,10 @@ local okStep, errStep = xpcall(function()
 local myPos = rt.Position
 local hunger = LocalPlayer:GetAttribute("SBRHunger") or 100
 local thirst = LocalPlayer:GetAttribute("SBRThirst") or 100
+local isLeg1 = isFirstRouteLeg(stg)
+local isFinalStg = isFinalRouteStage(stg)
 local rMdl = getStageRaceModel(stg)
-local finishPart = rMdl and rMdl:FindFirstChild("Finish")
-local finPos = finishPart and finishPart.Position
+local finPos, finishPart = getStageFinishPos(stg, rMdl)
 local courseParts = getSortedCourseParts(rMdl)
 local lastCp = (#courseParts > 0) and courseParts[#courseParts] or nil
 local fwdVec = (finPos and lastCp) and Vector3.new(finPos.X - lastCp.Position.X, 0, finPos.Z - lastCp.Position.Z) or Vector3.new(1, 0, 0)
@@ -5894,14 +6137,22 @@ local sbrLives = LocalPlayer:GetAttribute("SBRLives")
 local sbrRet = LocalPlayer:GetAttribute("SBRReturn")
 local myPlace = LocalPlayer:GetAttribute("RacePlace")
 local myTime = LocalPlayer:GetAttribute("RaceTime")
-if stg == 1 then
-if ph == "Done" and myTime == nil then
-autoState.stage1FailedDNF = true
-elseif autoState.stage1RequireFirst and ((myTime ~= nil and myPlace ~= nil and myPlace ~= 1) or (ph == "Done" and myPlace ~= 1)) then
-autoState.stage1LostFirst = true
-elseif ph == "Race" and myTime == nil then
+if isLeg1 then
+if ph == "Race" and myTime == nil then
 autoState.stage1FailedDNF = false
+autoState.stage1ConfirmedFirst = false
+elseif myTime ~= nil and myPlace == 1 then
+autoState.stage1ConfirmedFirst = true
+autoState.stage1FailedDNF = false
+autoState.stage1LostFirst = false
+elseif ph == "Done" and myTime == nil and not autoState.stage1ConfirmedFirst then
+autoState.stage1FailedDNF = true
+elseif autoState.stage1RequireFirst and not autoState.stage1ConfirmedFirst and ((myTime ~= nil and myPlace ~= nil and myPlace ~= 1) or (ph == "Done" and myPlace ~= 1)) then
+autoState.stage1LostFirst = true
 end
+elseif not isLeg1 and autoState.stage1ConfirmedFirst then
+autoState.stage1FailedDNF = false
+autoState.stage1LostFirst = false
 end
 if sbrLives == 0 or sbrRet == true or autoState.stage1LostFirst or (autoState.stage1FailedDNF and ph == "Done") then
 if (sbrLives or 1) > 0 and ph == "Race" then
@@ -5940,7 +6191,7 @@ if sup then
 lootSourceViaPrompt(sup, false, "Grabbing ")
 end
 end
-if (stg == 1 or stg == 2 or stg == 3) and not autoState.stage1LostFirst and not autoState.stage1FailedDNF and tryStockSupplyPackAtFinish(myPos) then
+if (not isFinalStg) and not autoState.stage1LostFirst and not autoState.stage1FailedDNF and tryStockSupplyPackAtFinish(myPos) then
 if autoState.hideWaiting and finPos and not shouldCancelAuto() then
 hideHere(Vector3.new(finPos.X, finPos.Y, finPos.Z))
 end
@@ -5995,12 +6246,31 @@ updateAutoplayUI()
 task.wait(0.25)
 return
 end
+if ph == "Race" and LocalPlayer:GetAttribute("RaceTime") == nil then
+local noFloorVoid = stealthNav.getFloorY and (stealthNav.getFloorY(myPos.X, myPos.Y + 6, myPos.Z, ch, stealthNav.mountModel) == nil)
+local farFromStage = finPos and ((myPos - finPos).Magnitude > 22000)
+if noFloorVoid and (farFromStage or (#courseParts == 0)) then
+if stealthNav.active then stealthNav.release(false) end
+local stObj = rMdl and rMdl:FindFirstChild("Start")
+local rescuePos = (#courseParts > 0 and courseParts[1].Position) or (stObj and getTargetPos(stObj)) or (okRCQ and type(rcMod) == "table" and ((stg == 5 and rcMod.Tundra and rcMod.Tundra.Offset) or (stg == 6 and rcMod.Fields and rcMod.Fields.Offset))) or finPos
+if rescuePos then
+autoState.statusText = string.format("Void Rescue -> Stage %d", stg)
+updateAutoplayUI()
+rt.CFrame = CFrame.new(rescuePos + Vector3.new(0, 6, 0))
+rt.AssemblyLinearVelocity = Vector3.zero
+task.wait(0.6)
+return
+end
+end
+end
 local rivalDist, activeRivals, anyRivalFinished = getClosestNonFinishedRivalDist(finPos, fwdFlat)
 local passBlockedNow = (stg == 2 and raceFolder:GetAttribute("PassOpen") == false)
-local gateBlockedNow = (stg == 3 and (raceFolder:GetAttribute("Gate") == 0 or (type(rcMod) == "table" and type(rcMod.Sealed) == "function" and rcMod.Sealed(raceFolder, Vector3.new(3450, 1205, -13984)))))
+local gateProbePos = (stg == 5) and Vector3.new(-14000, 10, -9365) or Vector3.new(3450, 1205, -13984)
+local hasStageGate = (stg == 3 or stg == 5)
+local gateBlockedNow = hasStageGate and (raceFolder:GetAttribute("Gate") == 0 or (type(rcMod) == "table" and type(rcMod.Sealed) == "function" and rcMod.Sealed(raceFolder, gateProbePos)))
 local barrierBlocked = passBlockedNow or gateBlockedNow
-local rivalDangerous = (not barrierBlocked) and autoState.smartFinish and finPos and (anyRivalFinished or rivalDist < ((stg >= 2) and 420 or 550))
-if stg == 1 and autoState.stage1RequireFirst and anyRivalFinished and LocalPlayer:GetAttribute("RaceTime") == nil then
+local rivalDangerous = (not barrierBlocked) and autoState.smartFinish and finPos and (anyRivalFinished or rivalDist < ((not isLeg1) and 420 or 550))
+if isLeg1 and autoState.stage1RequireFirst and anyRivalFinished and LocalPlayer:GetAttribute("RaceTime") == nil then
 autoState.stage1LostFirst = true
 local sbrL = LocalPlayer:GetAttribute("SBRLives")
 if (sbrL or 1) > 0 and ph == "Race" then
@@ -6035,8 +6305,8 @@ end
 local function isBarrierOpened()
 if stg == 2 then
 return raceFolder:GetAttribute("PassOpen") ~= false
-elseif stg == 3 then
-return raceFolder:GetAttribute("Gate") ~= 0 and not (type(rcMod) == "table" and type(rcMod.Sealed) == "function" and rcMod.Sealed(raceFolder, Vector3.new(3450, 1205, -13984)))
+elseif stg == 3 or stg == 5 then
+return raceFolder:GetAttribute("Gate") ~= 0 and not (type(rcMod) == "table" and type(rcMod.Sealed) == "function" and rcMod.Sealed(raceFolder, gateProbePos))
 end
 return true
 end
@@ -6055,16 +6325,63 @@ local brF = sbrM and sbrM:FindFirstChild("Stage2") and sbrM.Stage2:FindFirstChil
 and sbrM.Stage2.Frontier:FindFirstChild("CanyonWall") and sbrM.Stage2.Frontier.CanyonWall:FindFirstChild("Breach")
 if brF then
 local curTnt = tonumber(raceFolder:GetAttribute("PassPlaced")) or 0
+local nowDynCd = os.clock()
+local chosenSock, chosenPp, chosenSp = nil, nil, nil
 for _, sock in ipairs(brF:GetChildren()) do
 local pPp = sock:FindFirstChild("PlantDynamite") or sock:FindFirstChildWhichIsA("ProximityPrompt", true)
-if pPp and pPp.Enabled then
+if pPp and pPp.Enabled and (not autoState.supplyCooldowns[pPp] or nowDynCd >= autoState.supplyCooldowns[pPp]) then
 local sp = getTargetPos(pPp) or getTargetPos(sock)
-if sp and ((sp - myPos).Magnitude <= 950 or curTnt >= 2) then
-autoState.statusText = "Planting Dynamite at Pass..."
+if sp then
+chosenSock, chosenPp, chosenSp = sock, pPp, sp
+break
+end
+end
+end
+if chosenSp and chosenPp then
+if (chosenSp - myPos).Magnitude > 950 and #courseParts > 0 and stealthNav.begin() then
+local curIdx = select(1, getNearestCourseIdxForPos(myPos))
+local passCpIdx = curIdx
+for ci = #courseParts, 1, -1 do
+if courseParts[ci].Position.X < 12350 then passCpIdx = ci break end
+end
+if passCpIdx > curIdx then
+local prevWalk = myPos
+for ci = curIdx, passCpIdx do
+if shouldCancelAuto() or LocalPlayer:GetAttribute("RaceTime") ~= nil or (raceFolder:GetAttribute("Phase") ~= "Race") or isBarrierOpened() then break end
+if autoState.collectParts and getClosestGroundCorpsePart(prevWalk, courseParts, maxX, 4800) then return true end
+local cpPos = courseParts[ci].Position
+local fy = (stealthNav.getFloorY and stealthNav.getFloorY(cpPos.X, cpPos.Y, cpPos.Z, ch, stealthNav.mountModel)) or (cpPos.Y - 3)
+local wpT = Vector3.new(cpPos.X, fy + (stealthNav.mountBody and 3.4 or -1.8), cpPos.Z)
+autoState.statusText = string.format("Heading to Pass for TNT (%d/%d)", ci, passCpIdx)
 updateAutoplayUI()
-if stealthNav.tweenUnderground(sp - Vector3.new(0, 3.2, 0), { depth = 3.5, speed = 150, arriveTol = 2.0, cancelFn = shouldCancelAuto }) then
-firePromptSafe(pPp)
-task.wait(0.3)
+if not stealthNav.tweenSegment(wpT, cpPos - prevWalk, autoState.speed, shouldCancelAuto) then
+return true
+end
+autoState.lastCourseIdx = ci
+prevWalk = cpPos
+local rtNow = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+if rtNow and (chosenSp - rtNow.Position).Magnitude <= 850 then break end
+end
+end
+end
+local rtPlant = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+if rtPlant and (chosenSp - rtPlant.Position).Magnitude <= 980 and chosenPp.Enabled then
+autoState.supplyCooldowns[chosenPp] = os.clock() + 30
+autoState.statusText = string.format("Planting Dynamite at Pass (%d/3)...", curTnt)
+updateAutoplayUI()
+local plantPos = Vector3.new(chosenSp.X - 3.0, chosenSp.Y - 2.6, chosenSp.Z)
+if stealthNav.tweenUnderground(plantPos, { depth = 2.6, speed = 165, arriveTol = 2.5, cancelFn = shouldCancelAuto }) then
+stealthNav.setHold(plantPos, Vector3.new(1, 0, 0))
+firePromptSafe(chosenPp)
+task.wait(0.4)
+if (tonumber(raceFolder:GetAttribute("PassPlaced")) or 0) == curTnt and chosenPp.Enabled and chosenPp.Parent and not shouldCancelAuto() then
+local surfPos = Vector3.new(chosenSp.X - 4.0, chosenSp.Y + 0.5, chosenSp.Z)
+stealthNav.setHold(surfPos, Vector3.new(1, 0, 0))
+task.wait(0.12)
+firePromptSafe(chosenPp)
+task.wait(0.35)
+stealthNav.setHold(plantPos, Vector3.new(1, 0, 0))
+end
 end
 return true
 end
@@ -6072,10 +6389,9 @@ end
 end
 end
 end
-end
 local bagFNow = getBagStatus()
-local chestSearchR = isSoon and 900 or ((stg == 3) and 1650 or 3200)
-local minChestX = isSoon and (stg == 2 and 11700 or 2000) or ((stg == 3) and 1500 or -9500)
+local chestSearchR = isSoon and 900 or ((stg == 3 or stg == 5) and 1650 or 3200)
+local minChestX = isSoon and (stg == 2 and 11700 or (stg == 5 and -15200 or 2000)) or ((stg == 3) and 1500 or (stg == 5 and -16500 or -9500))
 local originPos = (isSoon and stageTarget) or myPos
 local wantT = bagFNow and (thirst < 85) or (thirst <= hunger)
 local wantH = bagFNow and (hunger < 85) or (hunger <= thirst)
@@ -6094,13 +6410,12 @@ if dToCourseSup <= 920 and stealthNav.begin() then
 local curIdx = select(1, getNearestCourseIdxForPos(myPos))
 local stepDir = (supCpIdx >= curIdx) and 1 or -1
 local prevWalk = myPos
-local maxPartOff = (stg == 2 or stg == 3) and 2800 or 940
+local maxPartOff = (stg == 2 or stg == 3 or stg == 5 or stg == 6) and 3800 or 940
 local rbBefore = stealthNav.rubberBandCount or 0
 for ci = curIdx, supCpIdx, stepDir do
 if shouldCancelAuto() or LocalPlayer:GetAttribute("RaceTime") ~= nil or (raceFolder:GetAttribute("Phase") ~= "Race") then break end
 if autoState.autoSurvive and ((tonumber(ch:GetAttribute("Temperature")) or 0) <= -42 or (tonumber(ch:GetAttribute("Temperature")) or 0) >= 48) then break end
-local gateNow = (stg == 2 and raceFolder:GetAttribute("PassOpen") ~= false)
-or (stg == 3 and raceFolder:GetAttribute("Gate") ~= 0 and not (type(rcMod) == "table" and type(rcMod.Sealed) == "function" and rcMod.Sealed(raceFolder, Vector3.new(3450, 1205, -13984))))
+local gateNow = isBarrierOpened()
 if gateNow then break end
 if stopOn3Tnt and ((tonumber(raceFolder:GetAttribute("PassPlaced")) or 0) >= 3 or raceFolder:GetAttribute("PassFuse") ~= nil) then break end
 if autoState.collectParts and getClosestGroundCorpsePart(prevWalk, courseParts, maxX, maxPartOff) then break end
@@ -6122,8 +6437,7 @@ prevWalk = cpPos
 local rtNow = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 if rtNow and (supPass.pos - rtNow.Position).Magnitude <= 860 then break end
 end
-local gateStill = (stg == 2 and raceFolder:GetAttribute("PassOpen") == false)
-or (stg == 3 and (raceFolder:GetAttribute("Gate") == 0 or (type(rcMod) == "table" and type(rcMod.Sealed) == "function" and rcMod.Sealed(raceFolder, Vector3.new(3450, 1205, -13984)))))
+local gateStill = not isBarrierOpened()
 local rtNow = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 if gateStill and rtNow and (supPass.pos - rtNow.Position).Magnitude <= 900 then
 lootSourceViaPrompt(supPass, stg == 2, "Roaming ")
@@ -6144,7 +6458,7 @@ if partCv and autoState.partBeelineBlocked[partCv] and os.clock() < autoState.pa
 return false
 end
 if #courseParts == 0 then return true end
-local lim = maxOff or 2700
+local lim = (stg == 2 or stg == 5 or stg == 6) and math.max(maxOff or 2700, 4800) or (maxOff or 2700)
 local segDist = (toP - fromP).Magnitude
 local maxClimbY = math.max(fromP.Y, toP.Y) + 260
 local rpWall = RaycastParams.new()
@@ -6162,9 +6476,11 @@ end
 end
 for _, f in ipairs({ 0.15, 0.30, 0.45, 0.60, 0.75, 0.85 }) do
 local sample = fromP + (toP - fromP) * f
+if finishPart ~= nil then
 local _, dOff = getNearestCourseIdxForPos(sample)
 if dOff > lim then return false end
 if stg == 3 and segDist > 1100 and dOff > 1350 then return false end
+end
 local rTop = workspace:Raycast(Vector3.new(sample.X, math.max(fromP.Y, toP.Y) + 750, sample.Z), Vector3.new(0, -1100, 0), rpWall)
 if rTop then
 if rTop.Instance and rTop.Instance.Name == "Return" then return false end
@@ -6174,7 +6490,7 @@ end
 return true
 end
 local function canAffordStage4Part(cP)
-if stg ~= 4 or not cP or not finPos then return true end
+if not isFinalStg or not cP or not finPos then return true end
 if anyRivalFinished then return false end
 local picked = autoState.stagePartsPicked or 0
 local mergeRem = getMergeRemaining()
@@ -6188,12 +6504,17 @@ else
 return (rivalDist > 850) and ((mergeRem + viaPartETA + math.max(7, autoState.finishLeadSec or 7)) < rivalETA)
 end
 end
-local maxBarrierX = passBlockedNow and 12350 or (gateBlockedNow and 3340 or nil)
-local maxPartOffCourse = (#courseParts > 0) and ((stg == 2 or stg == 3) and 2800 or (stg == 4 and 2400 or 940)) or nil
-local wantMoreStage4Parts = (stg ~= 4) or ((autoState.stagePartsPicked or 0) == 0)
+local function getFloorTarget(x, refY, z)
+local fy = (stealthNav.getFloorY and stealthNav.getFloorY(x, refY, z, ch, stealthNav.mountModel)) or (refY - 3)
+local yOff = stealthNav.mountBody and 3.4 or -1.8
+return Vector3.new(x, fy + yOff, z)
+end
+local maxBarrierX = passBlockedNow and 12350 or (gateBlockedNow and ((stg == 5) and -14120 or 3340) or nil)
+local maxPartOffCourse = (#courseParts > 0 and finishPart ~= nil) and ((stg == 2 or stg == 5 or stg == 6) and 4800 or (stg == 3 and 2800 or (isFinalStg and 2400 or 940))) or nil
+local wantMoreStage4Parts = (not isFinalStg) or ((autoState.stagePartsPicked or 0) == 0)
 or (not anyRivalFinished and rivalDist > 850)
 local canWaitStage4Merge = function()
-if stg ~= 4 then return true end
+if not isFinalStg then return true end
 local rdNow, _, anyFinNow = getClosestNonFinishedRivalDist(finPos, fwdFlat)
 if anyFinNow or not autoState.smartFinish then return false end
 local chSpdNow = math.max(65, autoState.chaserSpeed or 95)
@@ -6202,19 +6523,21 @@ local spNow = math.max(1.5, ((finPos - (LocalPlayer.Character and LocalPlayer.Ch
 return rdNow > 620 and rEtaNow > (getMergeRemaining() + spNow + math.max(6, autoState.finishLeadSec or 7))
 end
 local targetPartCpIdx = nil
-if autoState.collectParts and wantMoreStage4Parts and (barrierBlocked or (not anyRivalFinished and rivalDist > ((stg == 4) and 520 or 450))) then
+if autoState.collectParts and wantMoreStage4Parts and (barrierBlocked or (not anyRivalFinished and rivalDist > (isFinalStg and 520 or 450))) then
 local cPart = getClosestGroundCorpsePart(myPos, courseParts, maxBarrierX, maxPartOffCourse)
 if cPart and canAffordStage4Part(cPart) then
 local myCpIdx = select(1, getNearestCourseIdxForPos(myPos))
 local partCpIdx = cPart.cpIdx or select(1, getNearestCourseIdxForPos(cPart.pos))
-local beelineMax = (stg == 4) and 2400 or 2700
+local beelineMax = (stg == 2 or stg == 5 or stg == 6) and 4800 or (isFinalStg and 2400 or 2700)
 if canBeelineCorpse(myPos, cPart.pos, beelineMax, cPart.cv) or (not (autoState.partBeelineBlocked[cPart.cv] and os.clock() < autoState.partBeelineBlocked[cPart.cv]) and partCpIdx <= myCpIdx + 4 and partCpIdx >= myCpIdx - 4 and (cPart.pos - myPos).Magnitude <= 1450) then
 collectCorpsePartStep(cPart, canWaitStage4Merge)
 return
-elseif (barrierBlocked or not rivalDangerous) and #courseParts > 0 and stealthNav.begin() and partCpIdx < myCpIdx then
+elseif (barrierBlocked or not rivalDangerous) and #courseParts > 0 and stealthNav.begin() then
+if partCpIdx ~= myCpIdx then
+local stepDir = (partCpIdx >= myCpIdx) and 1 or -1
 local prevW = myPos
 local rbBeforeW = stealthNav.rubberBandCount or 0
-for ci = myCpIdx, partCpIdx, -1 do
+for ci = myCpIdx, partCpIdx, stepDir do
 if shouldCancelAuto() or LocalPlayer:GetAttribute("RaceTime") ~= nil or (raceFolder:GetAttribute("Phase") ~= "Race") then break end
 if cPart.cv.Parent == nil or cPart.cv:GetAttribute("OnSaddle") == true then break end
 if barrierBlocked and isBarrierOpened() then break end
@@ -6224,7 +6547,7 @@ local wpT = Vector3.new(cpPos.X, fy + (stealthNav.mountBody and 3.4 or -1.8), cp
 autoState.statusText = string.format("Hunting %s (%d/%d)", tostring(cPart.label or cPart.name), ci, partCpIdx)
 updateAutoplayUI()
 if not stealthNav.tweenSegment(wpT, cpPos - prevW, autoState.speed, shouldCancelAuto) then
-autoState.lastCourseIdx = math.min(#courseParts, ci + 1)
+autoState.lastCourseIdx = math.clamp(ci - stepDir, 1, #courseParts)
 if (stealthNav.rubberBandCount or 0) > rbBeforeW then
 autoState.partCooldowns[cPart.cv] = os.clock() + 10
 if autoState.lockedPartCv == cPart.cv then autoState.lockedPartCv = nil end
@@ -6236,8 +6559,26 @@ prevW = cpPos
 local rtNow = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 if rtNow and canBeelineCorpse(rtNow.Position, cPart.pos, beelineMax, cPart.cv) then break end
 end
+end
 local rtNow = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-if cPart.cv.Parent ~= nil and cPart.cv:GetAttribute("OnSaddle") ~= true and rtNow and (cPart.pos - rtNow.Position).Magnitude <= 3500 then
+if rtNow and cPart.cv.Parent ~= nil and cPart.cv:GetAttribute("OnSaddle") ~= true and (cPart.pos - rtNow.Position).Magnitude > 1100 then
+for _ = 1, 14 do
+if shouldCancelAuto() or LocalPlayer:GetAttribute("RaceTime") ~= nil or (raceFolder:GetAttribute("Phase") ~= "Race") then break end
+if cPart.cv.Parent == nil or cPart.cv:GetAttribute("OnSaddle") == true then break end
+rtNow = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+if not rtNow then break end
+local dVec = Vector3.new(cPart.pos.X - rtNow.Position.X, 0, cPart.pos.Z - rtNow.Position.Z)
+if dVec.Magnitude <= 950 or canBeelineCorpse(rtNow.Position, cPart.pos, beelineMax, cPart.cv) then break end
+local hopDist = math.min(750, dVec.Magnitude)
+local hopP = rtNow.Position + dVec.Unit * hopDist
+local hopRefY = rtNow.Position.Y + (cPart.pos.Y - rtNow.Position.Y) * math.clamp(hopDist / math.max(1, dVec.Magnitude), 0, 1)
+autoState.statusText = string.format("Approaching %s (%d left)", tostring(cPart.label or cPart.name), math.round(dVec.Magnitude))
+updateAutoplayUI()
+if not stealthNav.tweenSegment(getFloorTarget(hopP.X, hopRefY, hopP.Z), dVec.Unit, autoState.speed, shouldCancelAuto) then break end
+end
+end
+rtNow = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+if cPart.cv.Parent ~= nil and cPart.cv:GetAttribute("OnSaddle") ~= true and rtNow and (cPart.pos - rtNow.Position).Magnitude <= 4500 then
 collectCorpsePartStep(cPart, canWaitStage4Merge)
 end
 return
@@ -6248,7 +6589,8 @@ end
 end
 local passTntCount = tonumber(raceFolder:GetAttribute("PassPlaced")) or 0
 local passFuseActive = raceFolder:GetAttribute("PassFuse") ~= nil
-local waitPassFarm = (stg == 2) and passBlockedNow and (not targetPartCpIdx) and (passTntCount < 3) and (not passFuseActive) and ((workspace:GetServerTimeNow() - goAt) < 580)
+local pendingRelicNow = hasActiveCorpsePart(maxBarrierX)
+local waitPassFarm = (stg == 2) and passBlockedNow and (not targetPartCpIdx) and (not pendingRelicNow) and (passTntCount < 3) and (not passFuseActive) and ((workspace:GetServerTimeNow() - goAt) < 580)
 if waitPassFarm then
 if autoState.collectParts and getMergeRemaining() <= 10 then
 local wildTarget = findSafeWildRelicTarget(myPos, 12350, 6500)
@@ -6260,17 +6602,19 @@ autoState.statusText = string.format("Farming Pass (%d/3 TNT)", passTntCount)
 updateAutoplayUI()
 return
 end
+local curTempNow = tonumber(ch:GetAttribute("Temperature")) or 0
+local wantCoolWater = (curTempNow >= 58)
 local dFinPre = finPos and (Vector3.new(myPos.X, 0, myPos.Z) - Vector3.new(finPos.X, 0, finPos.Z)).Magnitude or 1e9
-if autoState.autoSurvive and (hunger < 80 or thirst < 80) and not rivalDangerous then
-if not consumeBestFromBag(85) and dFinPre > 2500 and (not targetPartCpIdx) and rivalDist > 1100 then
-local forageRange = (hunger < 55 or thirst < 55) and 650 or 420
-local sup = findNearbyFoodWaterSource(myPos, thirst <= hunger, hunger < thirst, forageRange, true, nil, maxBarrierX)
+if autoState.autoSurvive and (hunger < 80 or thirst < 80 or wantCoolWater) and not rivalDangerous then
+if not consumeBestFromBag(wantCoolWater and 99 or 85) and dFinPre > 2500 and (not targetPartCpIdx) and (not pendingRelicNow) and rivalDist > 1100 then
+local forageRange = (hunger < 55 or thirst < 55 or curTempNow >= 74) and 950 or 450
+local sup = findNearbyFoodWaterSource(myPos, wantCoolWater or (thirst <= hunger), (not wantCoolWater) and (hunger < thirst), forageRange, true, nil, maxBarrierX)
 local myCpNow = autoState.lastCourseIdx or select(1, getNearestCourseIdxForPos(myPos))
 local supCp = sup and select(1, getNearestCourseIdxForPos(sup.pos)) or 0
-if sup and (sup.pos - myPos).Magnitude <= forageRange and supCp >= myCpNow - 1 then
+if sup and (sup.pos - myPos).Magnitude <= forageRange and (wantCoolWater or supCp >= myCpNow - 1) then
 lootSourceViaPrompt(sup, stg == 2 and (raceFolder:GetAttribute("PassOpen") == false), "Foraging ")
 return
-elseif tryBuySupplyIfNeeded(myPos, thirst <= hunger) then
+elseif tryBuySupplyIfNeeded(myPos, wantCoolWater or (thirst <= hunger)) then
 return
 end
 end
@@ -6287,14 +6631,11 @@ return
 end
 local passBlocked = passBlockedNow
 local gateBlocked = gateBlockedNow
-local function getFloorTarget(x, refY, z)
-local fy = (stealthNav.getFloorY and stealthNav.getFloorY(x, refY, z, ch, stealthNav.mountModel)) or (refY - 3)
-local yOff = stealthNav.mountBody and 3.4 or -1.8
-return Vector3.new(x, fy + yOff, z)
-end
 local stageSpot = getFloorTarget(finPos.X - fwdFlat.X * 540, finPos.Y, finPos.Z - fwdFlat.Z * 540)
 local distToFinXZ = (Vector3.new(myPos.X, 0, myPos.Z) - Vector3.new(finPos.X, 0, finPos.Z)).Magnitude
 local maxStageCpIdx = #courseParts
+local gateMaxX = (stg == 5) and -14120 or 3320
+local streamComplete = (finishPart ~= nil) and (#courseParts > 0) and ((courseParts[#courseParts].Position - finPos).Magnitude <= 900)
 if passBlocked then
 for i = #courseParts, 1, -1 do
 if courseParts[i].Position.X < 12350 then
@@ -6306,14 +6647,14 @@ end
 end
 elseif gateBlocked then
 for i = #courseParts, 1, -1 do
-if courseParts[i].Position.X < 3320 then
+if courseParts[i].Position.X < gateMaxX then
 maxStageCpIdx = i
 local cpPos = courseParts[i].Position
-stageSpot = getFloorTarget(math.min(3290, cpPos.X), cpPos.Y, cpPos.Z)
+stageSpot = getFloorTarget(math.min(gateMaxX - 30, cpPos.X), cpPos.Y, cpPos.Z)
 break
 end
 end
-elseif stg == 1 and autoState.smartFinish and not anyRivalFinished then
+elseif isLeg1 and autoState.smartFinish and not anyRivalFinished and finishPart ~= nil then
 for i = #courseParts, 1, -1 do
 local dFin = (Vector3.new(courseParts[i].Position.X, 0, courseParts[i].Position.Z) - Vector3.new(finPos.X, 0, finPos.Z)).Magnitude
 if dFin >= 530 then
@@ -6323,13 +6664,13 @@ stageSpot = getFloorTarget(cpPos.X, cpPos.Y, cpPos.Z)
 break
 end
 end
-elseif #courseParts > 0 then
+elseif #courseParts > 0 and streamComplete then
 maxStageCpIdx = #courseParts
 local lastC = courseParts[maxStageCpIdx].Position
 stageSpot = getFloorTarget(lastC.X, lastC.Y, lastC.Z)
 end
 local distToStage = (Vector3.new(myPos.X, 0, myPos.Z) - Vector3.new(stageSpot.X, 0, stageSpot.Z)).Magnitude
-if (distToStage > 16 and (barrierBlocked or stg >= 2 or distToFinXZ > 530)) or (autoState.courseCompletedStage or 0) < stg then
+if (distToStage > 16 and (barrierBlocked or (not isLeg1) or distToFinXZ > 530)) or (autoState.courseCompletedStage or 0) < stg or ((not barrierBlocked) and not streamComplete) then
 autoState.stagingWaitSince = nil
 autoState.statusText = string.format("Advancing Stage %d (%d studs)", stg, math.round((myPos - finPos).Magnitude))
 updateAutoplayUI()
@@ -6407,7 +6748,7 @@ local stopShort = false
 for wiS = bestWi, #chosenSc.ways do
 local wv = chosenSc.ways[wiS]
 local dFinW = Vector3.new(wv.X - finPos.X, 0, wv.Z - finPos.Z).Magnitude
-if stg == 1 and autoState.smartFinish and not anyRivalFinished and dFinW < 540 then
+if isLeg1 and autoState.smartFinish and not anyRivalFinished and dFinW < 540 then
 stageSpot = getFloorTarget(wv.X, wv.Y, wv.Z)
 local tailW = {}
 for wk = wiS, #chosenSc.ways do
@@ -6431,9 +6772,26 @@ end
 end
 end
 local lastPt = myPos
-for wi, wp in ipairs(activeWaypoints) do
+local wi = 1
+while wi <= #activeWaypoints do
+local wp = activeWaypoints[wi]
 if shouldCancelAuto() or LocalPlayer:GetAttribute("RaceTime") ~= nil or (raceFolder:GetAttribute("Phase") ~= "Race") then
 break
+end
+if (not barrierBlocked) and finishPart == nil then
+local freshCps = getSortedCourseParts(rMdl)
+if #freshCps > #courseParts then
+for ni = #courseParts + 1, #freshCps do
+table.insert(activeWaypoints, { pos = freshCps[ni].Position, cpIdx = ni })
+end
+courseParts = freshCps
+maxStageCpIdx = #freshCps
+end
+finishPart = rMdl and rMdl:FindFirstChild("Finish")
+if finishPart and finishPart:IsA("BasePart") then
+finPos = finishPart.Position
+streamComplete = (#courseParts > 0) and ((courseParts[#courseParts].Position - finPos).Magnitude <= 900)
+end
 end
 local wpTarget = getFloorTarget(wp.pos.X, wp.pos.Y, wp.pos.Z)
 local spdNow = stealthNav.getEffectiveSpeed(autoState.speed)
@@ -6449,11 +6807,11 @@ return true
 end
 if autoState.collectParts then
 local rd, _, finYet = getClosestNonFinishedRivalDist(finPos, fwdFlat)
-local wantS4 = (stg ~= 4) or ((autoState.stagePartsPicked or 0) == 0) or ((autoState.stagePartsPicked or 0) == 1 and not finYet and rd > 1100)
+local wantS4 = (not isFinalStg) or ((autoState.stagePartsPicked or 0) == 0) or ((autoState.stagePartsPicked or 0) == 1 and not finYet and rd > 1100)
 if wantS4 and (barrierBlocked or (not finYet and rd > 480)) then
 local gPart = getClosestGroundCorpsePart(rt.Position, courseParts, maxBarrierX, maxPartOffCourse)
 if gPart and canAffordStage4Part(gPart) then
-if canBeelineCorpse(rt.Position, gPart.pos, (stg == 4) and 2400 or 2700, gPart.cv) then
+if canBeelineCorpse(rt.Position, gPart.pos, (stg == 2 or stg == 5 or stg == 6) and 4800 or (isFinalStg and 2400 or 2700), gPart.cv) then
 return true
 end
 end
@@ -6470,9 +6828,24 @@ lastPt = wp.pos
 if targetPartCpIdx then
 if wp.cpIdx >= targetPartCpIdx then return end
 local gpNow = getClosestGroundCorpsePart(rt.Position, courseParts, maxBarrierX, maxPartOffCourse)
-if not gpNow or canBeelineCorpse(rt.Position, gpNow.pos, (stg == 4) and 2400 or 2700, gpNow.cv) then
+if not gpNow or canBeelineCorpse(rt.Position, gpNow.pos, (stg == 2 or stg == 5 or stg == 6) and 4800 or (isFinalStg and 2400 or 2700), gpNow.cv) then
 return
 end
+end
+wi += 1
+end
+if (not barrierBlocked) and not streamComplete and not shouldCancelAuto() and (raceFolder:GetAttribute("Phase") == "Race") and LocalPlayer:GetAttribute("RaceTime") == nil then
+local freshFin = rMdl and rMdl:FindFirstChild("Finish")
+if not freshFin then
+local dirF = Vector3.new(finPos.X - lastPt.X, 0, finPos.Z - lastPt.Z)
+local stepD = math.min(750, dirF.Magnitude)
+if stepD > 30 then
+local nextP = lastPt + dirF.Unit * stepD
+autoState.statusText = string.format("Streaming Stage %d (%d left)", stg, math.round(dirF.Magnitude))
+updateAutoplayUI()
+stealthNav.tweenSegment(getFloorTarget(nextP.X, finPos.Y, nextP.Z), dirF.Unit, autoState.speed, shouldCancelAuto)
+end
+return
 end
 end
 if not shouldCancelAuto() and (raceFolder:GetAttribute("Phase") == "Race") and LocalPlayer:GetAttribute("RaceTime") == nil then
@@ -6481,7 +6854,7 @@ autoState.lastCourseIdx = maxStageCpIdx
 if autoState.collectParts and wantMoreStage4Parts and (barrierBlocked or (not anyRivalFinished and getClosestNonFinishedRivalDist(finPos, fwdFlat) > 500)) and getClosestGroundCorpsePart(rt.Position, courseParts, maxBarrierX, maxPartOffCourse) ~= nil then
 return
 end
-if stg == 1 and autoState.smartFinish and not anyRivalFinished then
+if isLeg1 and autoState.smartFinish and not anyRivalFinished then
 stealthNav.tweenSegment(stageSpot, fwdFlat, autoState.speed, shouldCancelAuto)
 end
 end
@@ -6493,7 +6866,7 @@ if barrierBlocked then
 local elapsedBar = workspace:GetServerTimeNow() - goAt
 local barrierSoon = (passBlocked and (((raceFolder:GetAttribute("PassPlaced") or 0) >= 3) or (raceFolder:GetAttribute("PassFuse") ~= nil) or elapsedBar >= 525))
 or (gateBlocked and (((raceFolder:GetAttribute("Gate") or 0) > 0) or elapsedBar >= 660))
-local maxGateX = gateBlocked and 3340 or 12350
+local maxGateX = gateBlocked and ((stg == 5) and -14120 or 3340) or 12350
 if autoState.collectParts then
 local cPartGate = getClosestGroundCorpsePart(myPos, courseParts, maxGateX, maxPartOffCourse)
 if cPartGate then
@@ -6513,9 +6886,7 @@ end
 if cPartGate.cv.Parent == nil or cPartGate.cv:GetAttribute("OnSaddle") == true then
 break
 end
-local gateNow = (stg == 2 and raceFolder:GetAttribute("PassOpen") ~= false)
-or (stg == 3 and raceFolder:GetAttribute("Gate") ~= 0 and not (type(rcMod) == "table" and type(rcMod.Sealed) == "function" and rcMod.Sealed(raceFolder, Vector3.new(3450, 1205, -13984))))
-if gateNow then
+if isBarrierOpened() then
 break
 end
 local cpPos = courseParts[ci].Position
@@ -6559,7 +6930,8 @@ if tryPlantOrRoamBarrier(maxGateX, passBlocked, false, barrierSoon, stageSpot) t
 return
 end
 end
-local deepHideSpot = stageSpot - Vector3.new(0, 2.8, 0)
+local sideRoad = Vector3.new(-fwdFlat.Z, 0, fwdFlat.X) * (passBlocked and 22 or 0)
+local deepHideSpot = stageSpot - Vector3.new(0, 4.0, 0) + sideRoad
 if stealthNav.begin() then
 if (myPos - deepHideSpot).Magnitude > 14 then
 stealthNav.tweenSegment(deepHideSpot, fwdFlat, math.min(autoState.speed, 165), shouldCancelAuto)
@@ -6567,7 +6939,7 @@ end
 stealthNav.setHold(deepHideSpot, fwdFlat)
 end
 if gateBlocked then
-autoState.statusText = "Waiting Rockies Gate • " .. tostring(raceFolder:GetAttribute("GateTask") or "Locked")
+autoState.statusText = string.format("Waiting Stage %d Gate • %s", stg, tostring(raceFolder:GetAttribute("GateTask") or "Locked"))
 else
 autoState.statusText = string.format("Waiting at Pass (%d/3 TNT)", tonumber(raceFolder:GetAttribute("PassPlaced")) or 0)
 end
@@ -6606,7 +6978,7 @@ local leastTbl = (okRCQ and type(rcMod) == "table" and rcMod.LeastTime) or {}
 local minTime = tonumber(leastTbl[stg]) or 30
 local waitDur = nowClk - (autoState.stagingWaitSince or nowClk)
 local readyByMinTime = elapsed >= (minTime + 2)
-local holdTarget = (stg == 4) and math.max(minTime + 2, 80) or (minTime + 2)
+local holdTarget = isFinalStg and math.max(minTime + 2, 80) or (minTime + 2)
 local shouldCross = false
 if readyByMinTime then
 if anyRivalFinished or not autoState.smartFinish then
@@ -6615,20 +6987,20 @@ elseif rivalDist <= 560 then
 shouldCross = true -- immediate win guard from 540 staging
 elseif estRivalETA <= (autoState.finishLeadSec + sprintTime) and elapsed >= (minTime + 3) then
 shouldCross = true -- beat fastest chaser dynamically by target lead seconds
-elseif stg == 2 or stg == 3 then
-shouldCross = true -- Skip wait-for-others timer in Stages 2 & 3 once LeastTime passes
-elseif stg == 4 and elapsed >= holdTarget then
+elseif (not isLeg1) and (not isFinalStg) then
+shouldCross = true -- Skip wait-for-others timer in middle stages once LeastTime passes
+elseif isFinalStg and elapsed >= holdTarget then
 local extraPart = (autoState.collectParts and wantMoreStage4Parts and rivalDist > 850) and getClosestGroundCorpsePart(myPos, courseParts, nil, 1850) or nil
 if not (extraPart and canAffordStage4Part(extraPart)) then
-shouldCross = true -- Hold Stage 4 1st place at least 1m20s unless a rival threatens
+shouldCross = true -- Hold Final Stage 1st place at least 1m20s unless a rival threatens
 end
-elseif (stg ~= 4 and activeRivals == 0 and elapsed >= (minTime + 8)) or waitDur >= 90 then
+elseif ((not isFinalStg) and activeRivals == 0 and elapsed >= (minTime + 8)) or waitDur >= 90 then
 shouldCross = true -- nobody racing / prevent stalling forever
 end
 end
 if not shouldCross then
 if autoState.collectParts and wantMoreStage4Parts and rivalDist > 600 then
-local huntRange = (stg == 4) and 1850 or 940
+local huntRange = isFinalStg and 1850 or 940
 local cPart = getClosestGroundCorpsePart(myPos, courseParts, nil, huntRange)
 if cPart and canAffordStage4Part(cPart) then
 collectCorpsePartStep(cPart, canWaitStage4Merge)
@@ -6637,8 +7009,8 @@ end
 end
 if not readyByMinTime then
 autoState.statusText = string.format("Hiding 1st • Safe time %.0fs", math.max(0, (minTime + 2) - elapsed))
-elseif stg == 4 and elapsed < holdTarget then
-autoState.statusText = string.format("Hiding 1st • Stage 4 hold %.0fs", math.max(0, holdTarget - elapsed))
+elseif isFinalStg and elapsed < holdTarget then
+autoState.statusText = string.format("Hiding 1st • Final hold %.0fs", math.max(0, holdTarget - elapsed))
 elseif rivalDist < 1e8 then
 autoState.statusText = string.format("Hiding 1st • 2nd %.0f studs (ETA %.1fs)", rivalDist, estRivalETA)
 else
@@ -6747,7 +7119,7 @@ end)
 makeToggle(tabAuto.body, "Auto Vote Stage Mode", true, 12, function(v)
 autoState.autoVote = v
 end)
-makeSlider(tabAuto.body, "Autoplay Speed", 80, 235, 192, "%.0f", 13, function(v)
+makeSlider(tabAuto.body, "Autoplay Speed", 80, 235, 196, "%.0f", 13, function(v)
 autoState.speed = v
 end)
 makeSlider(tabAuto.body, "Max Finish Lead (s)", 4, 35, 7, "%.0f", 14, function(v)
@@ -6786,6 +7158,9 @@ if autoState.busy and autoState.busySince and (os.clock() - autoState.busySince)
 autoState.busy = false
 stealthNav.tweening = false
 end
+if isInSbrLobby() then
+autoState.maintainLobbyUnderground()
+end
 if autoState.autoQueueLobby then
 tryLobbyQueue(false)
 end
@@ -6809,14 +7184,9 @@ local function getActiveCourseFolder()
 local wsGame = workspace:FindFirstChild("Game")
 if not wsGame then return nil end
 local stg = raceFolder:GetAttribute("Stage")
-if stg == 1 then return wsGame:FindFirstChild("Race") and wsGame.Race:FindFirstChild("Course")
-elseif stg == 2 then return wsGame:FindFirstChild("Race2") and wsGame.Race2:FindFirstChild("Course")
-elseif stg == 3 then
-return wsGame:FindFirstChild("RaceRockies") and wsGame.RaceRockies:FindFirstChild("Course")
-elseif stg == 4 then
-return wsGame:FindFirstChild("Race3") and wsGame.Race3:FindFirstChild("Course")
-end
-return wsGame:FindFirstChild("Race") and wsGame.Race:FindFirstChild("Course")
+local mapNames = { [1] = "Race", [2] = "Race2", [3] = "RaceRockies", [4] = "Race3", [5] = "RaceTundra", [6] = "RaceFields" }
+local rMdl = wsGame:FindFirstChild(mapNames[stg] or "Race")
+return rMdl and rMdl:FindFirstChild("Course")
 end
 local corpseListCache = {}
 local lootListCache = {}
@@ -7023,7 +7393,7 @@ local supplyChestNodes = {}
 do
 local wsGame = workspace:FindFirstChild("Game")
 if wsGame then
-for _, rName in ipairs({ "Race2", "RaceRockies", "Race", "Race3" }) do
+for _, rName in ipairs({ "Race2", "RaceRockies", "Race", "Race3", "RaceTundra", "RaceFields" }) do
 local rf = wsGame:FindFirstChild(rName)
 local sup = rf and rf:FindFirstChild("Supplies")
 if sup then
@@ -8376,7 +8746,7 @@ end
 if not game:IsLoaded() then game.Loaded:Wait() end
 local _INSTANCE_ID = tostring(os.time()) .. "_" .. tostring(math.random(1, 1e9))
 _G.StandOut_ActiveID = _INSTANCE_ID
-_G.StandOut_Version = "v174"
+_G.StandOut_Version = "v181"
 if type(_G.StandOut_RestoreEco) == "function" then
 pcall(_G.StandOut_RestoreEco)
 end
